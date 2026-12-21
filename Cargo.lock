@@ -1949,6 +1949,7 @@ dependencies = [
  "ld-core",
  "log",
  "serde_json",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2003,6 +2004,7 @@ dependencies = [
  "ld-midi",
  "ld-persist",
  "log",
+ "objc2-foundation 0.3.2",
  "rfd",
 ]
 
@@ -2019,6 +2021,7 @@ dependencies = [
  "pollster",
  "serde_json",
  "wgpu 31.0.1",
+ "windows-sys 0.61.2",
  "winit",
 ]
 

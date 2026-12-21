@@ -9,6 +9,7 @@ mod app;
 mod args;
 mod math;
 mod net;
+mod priority;
 mod renderer;
 mod scene;
 
@@ -49,6 +50,7 @@ fn main() -> ExitCode {
         env_logger::Env::default().default_filter_or("info,wgpu_core=warn,wgpu_hal=warn"),
     )
     .init();
+    priority::lower_process_priority();
 
     let args = match args::parse(std::env::args().skip(1)) {
         Ok(a) => a,

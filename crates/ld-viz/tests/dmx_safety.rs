@@ -69,6 +69,9 @@ fn visualizer_start_stop_and_kill_never_disturb_dmx() {
         let engine = Arc::clone(&engine);
         let stop = Arc::clone(&stop);
         thread::spawn(move || {
+            // Real-time like the engine, so the watcher's own wake-ups on a
+            // loaded VM don't show up as engine tick gaps.
+            let _rt = ld_engine::timing::promote_realtime_thread(Duration::from_millis(1));
             let mut seen = Vec::with_capacity(4096);
             let mut last = u64::MAX;
             let mut max_jitter = 0u32;
@@ -130,6 +133,11 @@ fn visualizer_start_stop_and_kill_never_disturb_dmx() {
     let window: Vec<Instant> = sends.iter().copied().filter(|t| *t >= t_start).collect();
     let frames = sends.len() - frames_start;
     let expected = TICK_HZ * elapsed;
+    eprintln!(
+        "dmx_safety: frames {frames} expected {expected:.1}, max DMX gap {:?}, \
+         tick jitter {max_jitter} us",
+        max_gap(&window)
+    );
     assert!(
         (frames as f64 - expected).abs() <= 0.05 * expected + 3.0,
         "DMX frames {frames}, expected ~{expected:.0} over {elapsed:.2}s"

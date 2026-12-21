@@ -74,8 +74,25 @@ fn initial_project(cli: &Cli) -> (Project, Option<PathBuf>, Option<String>) {
     }
 }
 
+/// Keep macOS from App-Napping or timer-coalescing the process while the
+/// window is hidden or in the background: DMX must keep its 44 Hz. The
+/// returned token holds the activity open until it is dropped.
+#[cfg(target_os = "macos")]
+fn prevent_app_nap() -> impl Sized {
+    use objc2_foundation::{NSActivityOptions, NSProcessInfo, NSString};
+    NSProcessInfo::processInfo().beginActivityWithOptions_reason(
+        NSActivityOptions::UserInitiated | NSActivityOptions::LatencyCritical,
+        &NSString::from_str("Live DMX output"),
+    )
+}
+
+#[cfg(not(target_os = "macos"))]
+fn prevent_app_nap() -> impl Sized {}
+
 fn main() -> eframe::Result {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    // Held for the whole run; dropped (activity ended) when main returns.
+    let _activity = prevent_app_nap();
     let cli = match parse_cli(std::env::args().skip(1)) {
         Ok(c) => c,
         Err(e) => {

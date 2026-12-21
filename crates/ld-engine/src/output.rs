@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, TryLockError};
 use std::time::{Duration, Instant};
 
-use crossbeam_channel::{Receiver, RecvTimeoutError};
+use crossbeam_channel::{Receiver, TryRecvError};
 use ld_core::{DmxOutput, Universe, UNIVERSE_SIZE};
 
 /// Hand-off buffer for one universe.
@@ -73,6 +73,9 @@ pub struct OutputShared {
 /// Minimum time between reconnect attempts on a disconnected device.
 pub const RECONNECT_INTERVAL: Duration = Duration::from_secs(1);
 
+/// Longest an output thread sleeps before checking for shutdown.
+const STOP_POLL: Duration = Duration::from_millis(50);
+
 pub struct OutputWorker {
     pub out: Box<dyn DmxOutput>,
     pub slot: Arc<UniverseSlot>,
@@ -84,21 +87,25 @@ impl OutputWorker {
     /// Runs until `stop` is disconnected or receives a message, then sends
     /// one final frame.
     pub fn run(mut self, stop: Receiver<()>) {
+        let _rt = crate::timing::promote_realtime_thread(self.period);
         let mut buf = [0u8; UNIVERSE_SIZE];
         let mut last_attempt: Option<Instant> = None;
         let mut next = Instant::now();
-        loop {
+        'run: loop {
             self.slot.try_read(&mut buf);
             self.send_or_reconnect(&buf, &mut last_attempt);
-            next += self.period;
-            let now = Instant::now();
-            if next < now {
-                // We overran by more than a period: resync instead of bursting.
-                next = now;
-            }
-            match stop.recv_timeout(next.saturating_duration_since(now)) {
-                Err(RecvTimeoutError::Timeout) => continue,
-                Ok(()) | Err(RecvTimeoutError::Disconnected) => break,
+            next = crate::runtime::next_deadline(next, self.period, Instant::now()).0;
+            // Wait on the precise timer, checking for stop at least every
+            // STOP_POLL so shutdown stays prompt even at low refresh rates.
+            loop {
+                if !matches!(stop.try_recv(), Err(TryRecvError::Empty)) {
+                    break 'run;
+                }
+                let now = Instant::now();
+                if now >= next {
+                    break;
+                }
+                crate::timing::sleep_until(next.min(now + STOP_POLL));
             }
         }
         self.slot.try_read(&mut buf);

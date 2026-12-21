@@ -7,6 +7,10 @@
 //! - one output thread per `DmxOutput`, refreshing at the same rate from a
 //!   non-blocking hand-off slot and retrying `reconnect` at most once a second.
 //!
+//! Both run at real-time priority and wait on high-resolution OS timers
+//! (see `timing`). If the compute thread falls behind it skips the missed
+//! slots (counted in `EngineState::tick_overruns`) instead of bursting.
+//!
 //! Readers (`state`, `viz`, `dmx`, `project`) only ever take a short lock to
 //! clone an `Arc` or copy 512 bytes; the engine never waits for them.
 
@@ -17,6 +21,7 @@ mod output;
 mod patch;
 mod runtime;
 mod slot;
+pub mod timing;
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -62,6 +67,9 @@ pub struct EngineHandle {
     compute: Option<JoinHandle<()>>,
     outputs: Vec<JoinHandle<()>>,
     stop_outputs: Option<Sender<()>>,
+    /// 1 ms system timer resolution for the engine's lifetime (Windows).
+    /// Dropped after `stop` has joined the threads.
+    _timer_res: timing::TimerResolution,
 }
 
 impl EngineHandle {
@@ -84,6 +92,7 @@ impl EngineHandle {
             44.0
         };
         let period = Duration::from_secs_f64(1.0 / hz as f64);
+        let timer_res = timing::TimerResolution::request();
         let (tx, rx) = crossbeam_channel::unbounded::<Msg>();
         let (stop_tx, stop_rx) = crossbeam_channel::bounded::<()>(1);
         let shared = Arc::new(Shared::new());
@@ -155,6 +164,7 @@ impl EngineHandle {
             compute,
             outputs: output_threads,
             stop_outputs: Some(stop_tx),
+            _timer_res: timer_res,
         }
     }
 
@@ -220,7 +230,8 @@ impl EngineHandle {
                 log::error!("engine thread panicked");
             }
         }
-        // Disconnecting the stop channel wakes every output thread at once.
+        // Disconnecting the stop channel stops every output thread within
+        // one refresh period (at most 50 ms).
         self.stop_outputs.take();
         for h in self.outputs.drain(..) {
             if h.join().is_err() {

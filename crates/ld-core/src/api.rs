@@ -90,6 +90,10 @@ pub struct EngineState {
     pub output_status: Vec<OutputStatus>,
     /// Max observed tick jitter over the last second, in microseconds.
     pub tick_jitter_us: u32,
+    /// Tick slots the engine skipped because it fell behind (total since
+    /// start). Output keeps running from the previous frame meanwhile.
+    #[serde(default)]
+    pub tick_overruns: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

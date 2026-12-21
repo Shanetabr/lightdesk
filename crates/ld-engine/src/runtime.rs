@@ -153,6 +153,7 @@ impl Runtime {
             statuses,
             period,
         } = self;
+        let _rt = crate::timing::promote_realtime_thread(period);
         let t0 = Instant::now();
         let secs = |i: Instant| i.saturating_duration_since(t0).as_secs_f64();
         let mut pub_state = Publisher::new(Arc::clone(&shared.state));
@@ -174,6 +175,7 @@ impl Runtime {
         let mut slot_src: Vec<Option<usize>> = vec![];
         let mut slot_rev = u64::MAX;
         let mut next = t0;
+        let mut overruns = 0u64;
 
         loop {
             let woke = Instant::now();
@@ -214,6 +216,7 @@ impl Runtime {
             pub_state.publish(|st| {
                 core.fill_state(st);
                 st.tick_jitter_us = jitter.max_us();
+                st.tick_overruns = overruns;
                 st.output_status
                     .resize_with(statuses.len(), || OutputStatus {
                         universe: 0,
@@ -282,17 +285,30 @@ impl Runtime {
                 break;
             }
 
-            next += period;
-            let now = Instant::now();
-            if next + period < now {
-                // Fell more than a period behind (debugger, suspend): resync
-                // rather than bursting to catch up.
-                next = now;
-            }
-            if next > now {
-                std::thread::sleep(next - now);
-            }
+            let (n, skipped) = next_deadline(next, period, Instant::now());
+            next = n;
+            overruns += skipped;
+            crate::timing::sleep_until(next);
         }
+    }
+}
+
+/// The deadline after `prev`. If whole slots have already passed (we fell
+/// behind), skip them rather than bursting catch-up ticks; the returned
+/// deadline is then the most recent slot (<= now), so one late tick runs at
+/// once and output never stops. Returns (deadline, skipped slots).
+pub(crate) fn next_deadline(prev: Instant, period: Duration, now: Instant) -> (Instant, u64) {
+    let next = prev + period;
+    if now < next + period {
+        return (next, 0);
+    }
+    let behind = now - next;
+    let skipped = (behind.as_nanos() / period.as_nanos().max(1)) as u64;
+    let skip = period.saturating_mul(u32::try_from(skipped).unwrap_or(u32::MAX));
+    // Absurd gaps (suspend): resync to now.
+    match next.checked_add(skip) {
+        Some(n) if n <= now => (n, skipped),
+        _ => (now, skipped),
     }
 }
 
@@ -325,6 +341,29 @@ fn publish_monitor(shared: &Shared, ids: &[u16], outs: &[Universe]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn next_deadline_skips_missed_slots() {
+        let p = Duration::from_millis(10);
+        let t0 = Instant::now();
+        // On time: plain next slot.
+        assert_eq!(
+            next_deadline(t0, p, t0 + Duration::from_millis(3)),
+            (t0 + p, 0)
+        );
+        // Late but within the next slot: run it at once, nothing skipped.
+        assert_eq!(
+            next_deadline(t0, p, t0 + Duration::from_millis(15)),
+            (t0 + p, 0)
+        );
+        // 3.5 slots late: slots 1 and 2 are skipped, slot 3 runs at once.
+        let (n, s) = next_deadline(t0, p, t0 + Duration::from_millis(35));
+        assert_eq!((n, s), (t0 + 3 * p, 2));
+        // The deadline after that is in the future: no burst.
+        assert!(
+            next_deadline(n, p, t0 + Duration::from_millis(35)).0 > t0 + Duration::from_millis(35)
+        );
+    }
 
     #[test]
     fn jitter_window() {

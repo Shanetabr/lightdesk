@@ -23,3 +23,11 @@ env_logger.workspace = true
 # Prototype UI toolkit (the design doc picks Slint; see src/main.rs).
 eframe = "0.38"
 rfd = "0.18"
+
+# Already in the tree through eframe; used to opt out of App Nap.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "NSProcessInfo",
+    "NSString",
+] }
