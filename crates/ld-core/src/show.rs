@@ -101,7 +101,13 @@ pub struct Timing {
 
 impl Default for Timing {
     fn default() -> Self {
-        Self { fade_in: 0.5, fade_out: 0.5, curve_in: FadeCurve::Linear, curve_out: FadeCurve::Linear, follow: None }
+        Self {
+            fade_in: 0.5,
+            fade_out: 0.5,
+            curve_in: FadeCurve::Linear,
+            curve_out: FadeCurve::Linear,
+            follow: None,
+        }
     }
 }
 

@@ -3,8 +3,8 @@ name = "ld-dmx"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
 
 [dependencies]
 ld-core.workspace = true
-log.workspace = true
 serialport = "4"

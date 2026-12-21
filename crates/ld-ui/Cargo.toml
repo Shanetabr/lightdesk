@@ -3,6 +3,23 @@ name = "ld-ui"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
+description = "LightDesk operator application"
+
+[[bin]]
+name = "ld-ui"
+path = "src/main.rs"
 
 [dependencies]
 ld-core.workspace = true
+ld-engine.workspace = true
+ld-dmx.workspace = true
+ld-persist.workspace = true
+ld-midi.workspace = true
+ld-import.workspace = true
+crossbeam-channel.workspace = true
+log.workspace = true
+env_logger.workspace = true
+# Prototype UI toolkit (the design doc picks Slint; see src/main.rs).
+eframe = "0.38"
+rfd = "0.18"

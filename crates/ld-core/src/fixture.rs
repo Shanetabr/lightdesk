@@ -63,7 +63,10 @@ impl Attribute {
 
     /// Attributes that may be pre-positioned by Move While Black.
     pub fn is_mwb_eligible(self) -> bool {
-        !matches!(self, Attribute::Intensity | Attribute::Shutter | Attribute::Fog)
+        !matches!(
+            self,
+            Attribute::Intensity | Attribute::Shutter | Attribute::Fog
+        )
     }
 }
 
@@ -117,7 +120,12 @@ pub struct Physical {
 
 impl Default for Physical {
     fn default() -> Self {
-        Self { pan_range: 540.0, tilt_range: 270.0, beam_angle_min: 25.0, beam_angle_max: 25.0 }
+        Self {
+            pan_range: 540.0,
+            tilt_range: 270.0,
+            beam_angle_min: 25.0,
+            beam_angle_max: 25.0,
+        }
     }
 }
 
@@ -150,9 +158,14 @@ pub struct PatchedFixture {
     pub universe: u16,
     /// 1-based start address (1..=512).
     pub address: u16,
-    /// Stage position in metres (x right, y up, z towards audience).
+    /// Stage position in metres (x right, y up, z towards audience). The
+    /// stage floor is y = 0, centred on x = 0, with the back wall at z = 0
+    /// and the downstage edge at z = `Stage::size[1]` (depth).
     pub position: [f32; 3],
-    /// Mounting rotation in degrees (yaw, pitch, roll).
+    /// Mounting rotation in degrees (yaw, pitch, roll). Zero is a fixture
+    /// hanging with its beam straight down; positive pitch swings the beam
+    /// towards the audience (+z), positive yaw turns counter-clockwise seen
+    /// from above. Applied yaw, then pitch, then roll.
     pub rotation: [f32; 3],
     /// Pan/tilt inversion flags.
     #[serde(default)]

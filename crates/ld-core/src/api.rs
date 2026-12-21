@@ -14,14 +14,31 @@ pub enum Command {
     /// Replace the loaded show (engine keeps outputting the last frame while swapping).
     LoadProject(Box<Project>),
     /// Activate a cue in its frame (deactivates the frame's other cue).
-    ActivateCue { cue: Id },
-    ReleaseCue { cue: Id },
+    ActivateCue {
+        cue: Id,
+    },
+    ReleaseCue {
+        cue: Id,
+    },
     /// Momentary flash of a cue at full while held.
-    FlashCue { cue: Id, on: bool },
-    SetFrameLevel { frame: Id, level: f32 },
-    SetFrameSpeed { frame: Id, speed: f32 },
-    CuelistGo { cuelist: Id },
-    CuelistBack { cuelist: Id },
+    FlashCue {
+        cue: Id,
+        on: bool,
+    },
+    SetFrameLevel {
+        frame: Id,
+        level: f32,
+    },
+    SetFrameSpeed {
+        frame: Id,
+        speed: f32,
+    },
+    CuelistGo {
+        cuelist: Id,
+    },
+    CuelistBack {
+        cuelist: Id,
+    },
     SetGrandMaster(f32),
     SetBpm(f32),
     TapTempo,
@@ -32,10 +49,18 @@ pub enum Command {
     /// Enter/leave Blind: programmer edits go to the blind stream only.
     SetBlind(bool),
     /// Programmer: direct attribute values on selected fixtures.
-    SetProgrammer { fixtures: Vec<Id>, attribute: Attribute, value: f32 },
+    SetProgrammer {
+        fixtures: Vec<Id>,
+        attribute: Attribute,
+        value: f32,
+    },
     ClearProgrammer,
     /// Store the programmer into a new or existing cue.
-    RecordCue { cue: Id, name: String, frame: Option<Id> },
+    RecordCue {
+        cue: Id,
+        name: String,
+        frame: Option<Id>,
+    },
     Shutdown,
 }
 

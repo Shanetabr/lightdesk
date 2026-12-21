@@ -3,6 +3,15 @@ name = "ld-midi"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
 
 [dependencies]
 ld-core.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+crossbeam-channel.workspace = true
+log.workspace = true
+midir = "0.10"
+
+[dev-dependencies]
+serde_json.workspace = true

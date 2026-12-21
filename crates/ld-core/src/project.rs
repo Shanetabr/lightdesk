@@ -65,14 +65,19 @@ impl Project {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Stage {
-    /// Width, depth, height in metres.
+    /// Width, depth, height in metres. The floor spans x = -width/2..width/2
+    /// and z = 0 (back wall)..depth (downstage edge); see
+    /// `PatchedFixture::position`.
     pub size: [f32; 3],
     pub trusses: Vec<Truss>,
 }
 
 impl Default for Stage {
     fn default() -> Self {
-        Self { size: [12.0, 8.0, 6.0], trusses: vec![] }
+        Self {
+            size: [12.0, 8.0, 6.0],
+            trusses: vec![],
+        }
     }
 }
 
@@ -98,10 +103,25 @@ pub struct SavedCamera {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum OutputConfig {
-    ArtNet { universe: u16, target: String, net_universe: u16 },
-    Sacn { universe: u16, sacn_universe: u16, #[serde(default)] unicast: Option<String> },
-    EnttecUsbPro { universe: u16, serial_number: Option<String> },
-    OpenDmx { universe: u16, serial_number: Option<String> },
+    ArtNet {
+        universe: u16,
+        target: String,
+        net_universe: u16,
+    },
+    Sacn {
+        universe: u16,
+        sacn_universe: u16,
+        #[serde(default)]
+        unicast: Option<String>,
+    },
+    EnttecUsbPro {
+        universe: u16,
+        serial_number: Option<String>,
+    },
+    OpenDmx {
+        universe: u16,
+        serial_number: Option<String>,
+    },
 }
 
 impl OutputConfig {
