@@ -49,6 +49,8 @@ pub enum Command {
     TapTempo,
     /// Freeze physical output at the current frame.
     SetFreeze(bool),
+    /// Gate mechanical wheel changes after merging cues and manual values.
+    SetWheelProtection(bool),
     /// Blackout (output 0 intensity, still refresh DMX).
     SetBlackout(bool),
     /// Enter/leave Blind: programmer edits go to the blind stream only.
@@ -69,6 +71,12 @@ pub enum Command {
         effects: Vec<crate::Effect>,
     },
     ClearProgrammer,
+    /// Store a prepared cue independently of live programmer overrides.
+    AddCue {
+        cue: Box<crate::Cue>,
+        frame: Id,
+        page: Option<Id>,
+    },
     /// Store the programmer into a new or existing cue.
     RecordCue {
         cue: Id,
@@ -100,6 +108,11 @@ pub struct EngineState {
     pub bpm: f32,
     pub blind: bool,
     pub freeze: bool,
+    /// Running effects in each preview, even when consecutive samples match.
+    #[serde(default)]
+    pub live_effects_running: bool,
+    #[serde(default)]
+    pub blind_effects_running: bool,
     pub blackout: bool,
     pub output_status: Vec<OutputStatus>,
     /// Max observed tick jitter over the last second, in microseconds.

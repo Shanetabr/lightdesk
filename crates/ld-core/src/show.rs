@@ -92,6 +92,9 @@ impl FadeCurve {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Timing {
+    /// Seconds to hold the starting position at zero cue intensity before fading in.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub move_in_black: f32,
     pub fade_in: f32,
     pub fade_out: f32,
     #[serde(default)]
@@ -103,9 +106,14 @@ pub struct Timing {
     pub follow: Option<f32>,
 }
 
+fn is_zero(value: &f32) -> bool {
+    *value == 0.0
+}
+
 impl Default for Timing {
     fn default() -> Self {
         Self {
+            move_in_black: 0.0,
             fade_in: 0.5,
             fade_out: 0.5,
             curve_in: FadeCurve::Linear,

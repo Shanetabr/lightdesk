@@ -1,14 +1,25 @@
 //! Offline fixture library, DMX allocation and stage placement.
-use crate::{app::LightDeskApp, geometry::PlotTransform};
-use eframe::egui::{self, vec2, Align2, Color32, FontId, Rect, Sense, Stroke, Ui};
+use crate::{
+    app::LightDeskApp,
+    geometry::PlotTransform,
+    theme::{dialog_frame, primary, ACCENT},
+};
+use eframe::egui::{self, vec2, Align2, Color32, FontId, Rect, RichText, Sense, Stroke, Ui};
 use ld_core::{Command, FixtureKind, FixtureProfile, Id, Mode, PatchedFixture, Project};
 use std::sync::{Arc, LazyLock};
 
-const ACCENT: Color32 = Color32::from_rgb(151, 235, 224);
 const ERROR: Color32 = Color32::from_rgb(255, 171, 162);
 static LIBRARY: LazyLock<Vec<FixtureProfile>> = LazyLock::new(|| {
-    serde_json::from_slice(include_bytes!("../assets/fixtures.json"))
-        .expect("bundled fixture profiles")
+    let mut profiles: Vec<FixtureProfile> =
+        serde_json::from_slice(include_bytes!("../assets/fixtures.json"))
+            .expect("bundled fixture profiles");
+    profiles.extend(
+        serde_json::from_slice::<Vec<FixtureProfile>>(include_bytes!(
+            "../assets/spot-profiles.json"
+        ))
+        .expect("spot profiles"),
+    );
+    profiles
 });
 
 #[derive(Clone, Copy)]
@@ -319,86 +330,118 @@ fn mode_picker(ui: &mut Ui, profile: &FixtureProfile, mode: &mut usize, width: f
 fn confirm(ctx: &egui::Context, p: &Project, pending: &mut Pending) -> (bool, Option<Plan>) {
     let mut result = None;
     let mut cancel = false;
-    let modal = egui::Modal::new(egui::Id::unique("add_fixtures")).show(ctx, |ui| {
-        ui.set_width(368.0);
-        ui.spacing_mut().item_spacing.y = 9.0;
-        ui.heading("Add fixtures");
-        let model = pending.item.model();
-        ui.label(format!("{}  ·  {}", model.manufacturer, model.model));
-        ui.separator();
-        let before = (pending.item.mode, pending.quantity(), pending.universe());
-        egui::Grid::new("patch_options")
-            .num_columns(2)
-            .spacing(vec2(18.0, 10.0))
-            .show(ui, |ui| {
-                ui.label("Mode");
-                mode_picker(ui, model, &mut pending.item.mode, 212.0);
-                ui.end_row();
-                ui.label("Quantity");
-                ui.add(egui::TextEdit::singleline(&mut pending.count).desired_width(92.0));
-                ui.end_row();
-                ui.label("Universe");
-                ui.add(egui::TextEdit::singleline(&mut pending.universe).desired_width(92.0));
-                ui.end_row();
-                if !pending.manual
-                    && before != (pending.item.mode, pending.quantity(), pending.universe())
-                {
-                    pending.suggest(p);
-                }
-                ui.label("Starting address");
-                ui.horizontal(|ui| {
-                    if ui
-                        .add(egui::TextEdit::singleline(&mut pending.address).desired_width(92.0))
-                        .changed()
+    let modal = egui::Modal::new(egui::Id::unique("add_fixtures"))
+        .frame(dialog_frame(ctx))
+        .show(ctx, |ui| {
+            ui.set_width(408.0);
+            ui.spacing_mut().item_spacing.y = 10.0;
+            ui.spacing_mut().interact_size.y = 28.0;
+            ui.label(RichText::new("Add fixtures").size(22.0).strong());
+            let model = pending.item.model();
+            let surface = ui.visuals().panel_fill.lerp_to_gamma(Color32::WHITE, 0.065);
+            egui::Frame::new()
+                .fill(surface)
+                .corner_radius(8)
+                .inner_margin(12)
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.spacing_mut().item_spacing.y = 3.0;
+                    ui.label(RichText::new(&model.manufacturer).small().color(ACCENT));
+                    ui.label(RichText::new(&model.model).size(17.0).strong());
+                });
+            ui.add_space(3.0);
+            let before = (pending.item.mode, pending.quantity(), pending.universe());
+            egui::Grid::new("patch_options")
+                .num_columns(2)
+                .min_col_width(142.0)
+                .spacing(vec2(14.0, 10.0))
+                .show(ui, |ui| {
+                    ui.label("Mode");
+                    mode_picker(ui, model, &mut pending.item.mode, 232.0);
+                    ui.end_row();
+                    ui.label("Quantity");
+                    ui.add(egui::TextEdit::singleline(&mut pending.count).desired_width(116.0));
+                    ui.end_row();
+                    ui.label("Universe");
+                    ui.add(egui::TextEdit::singleline(&mut pending.universe).desired_width(116.0));
+                    ui.end_row();
+                    if !pending.manual
+                        && before != (pending.item.mode, pending.quantity(), pending.universe())
                     {
-                        pending.manual = true;
-                    }
-                    if ui.button("Next free").clicked() {
                         pending.suggest(p);
                     }
+                    ui.label("Starting address");
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add(
+                                egui::TextEdit::singleline(&mut pending.address)
+                                    .desired_width(116.0),
+                            )
+                            .changed()
+                        {
+                            pending.manual = true;
+                        }
+                        if ui.button("Next free").clicked() {
+                            pending.suggest(p);
+                        }
+                    });
+                    ui.end_row();
                 });
-                ui.end_row();
+            ui.add_space(3.0);
+            let plan = pending.plan(p);
+            egui::Frame::new()
+                .fill(surface)
+                .corner_radius(8)
+                .inner_margin(12)
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.spacing_mut().item_spacing.y = 5.0;
+                    ui.label(RichText::new("DMX allocation").small().weak());
+                    match &plan {
+                        Ok(v) => {
+                            ui.label(
+                                RichText::new(format!(
+                                    "Universe {}  ·  {:03}–{:03}",
+                                    v.universe + 1,
+                                    v.start,
+                                    v.end
+                                ))
+                                .size(17.0)
+                                .strong()
+                                .color(ACCENT),
+                            );
+                            let count = v.positions.len();
+                            let name = if count == 1 { "fixture" } else { "fixtures" };
+                            ui.label(
+                                RichText::new(format!(
+                                    "{count} {name}  ·  {} channels each",
+                                    v.item.mode().footprint
+                                ))
+                                .weak(),
+                            );
+                        }
+                        Err(msg) => {
+                            ui.colored_label(ERROR, msg);
+                        }
+                    }
+                    ui.small("Fixtures are placed left to right in a clear row.");
+                });
+            ui.add_space(4.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let label = match pending.quantity() {
+                    Some(1) => "Add 1 fixture".into(),
+                    Some(n) => format!("Add {n} fixtures"),
+                    None => "Add fixtures".into(),
+                };
+                let button = primary(&label).min_size(vec2(150.0, 34.0));
+                if ui.add_enabled(plan.is_ok(), button).clicked() {
+                    result = plan.ok();
+                }
+                cancel = ui
+                    .add(egui::Button::new("Cancel").min_size(vec2(84.0, 34.0)))
+                    .clicked();
             });
-        ui.separator();
-        let plan = pending.plan(p);
-        match &plan {
-            Ok(v) => {
-                ui.colored_label(
-                    ACCENT,
-                    format!(
-                        "Universe {}   ·   DMX {:03}–{:03}   ·   {} ch each",
-                        v.universe + 1,
-                        v.start,
-                        v.end,
-                        v.item.mode().footprint
-                    ),
-                );
-            }
-            Err(msg) => {
-                ui.colored_label(ERROR, msg);
-            }
-        }
-        ui.small("Fixtures are placed left to right in a clear row.");
-        ui.horizontal(|ui| {
-            let label = match pending.quantity() {
-                Some(1) => "Add 1 fixture".into(),
-                Some(n) => format!("Add {n} fixtures"),
-                None => "Add fixtures".into(),
-            };
-            if ui
-                .add_enabled(
-                    plan.is_ok(),
-                    egui::Button::new(egui::RichText::new(label).color(Color32::BLACK))
-                        .fill(ACCENT)
-                        .min_size(vec2(170.0, 32.0)),
-                )
-                .clicked()
-            {
-                result = plan.ok();
-            }
-            cancel = ui.button("Cancel").clicked();
         });
-    });
     (cancel || modal.should_close(), result)
 }
 
@@ -434,13 +477,13 @@ impl LightDeskApp {
 
     pub fn library_panel(&mut self, ui: &mut Ui) {
         let state = &mut self.patch;
-        ui.heading("Fixture library");
-        ui.label("Click to add a row or drag one onto the stage.");
-        ui.add_space(4.0);
+        ui.label(RichText::new("Fixture library").size(19.0).strong());
+        ui.label(RichText::new("Click to add a row or drag onto the stage.").weak());
+        ui.add_space(8.0);
         let changed = ui
-            .add(
+            .add_sized(
+                vec2(ui.available_width(), 30.0),
                 egui::TextEdit::singleline(&mut state.search)
-                    .desired_width(f32::INFINITY)
                     .hint_text("Search brand, model or mode"),
             )
             .changed();
@@ -448,8 +491,13 @@ impl LightDeskApp {
             state.results = Some(matches(&state.search.to_lowercase()));
         }
         let results = state.results.as_mut().unwrap();
+        ui.add_space(3.0);
         ui.horizontal(|ui| {
-            ui.small(format!("{} models", results.len()));
+            ui.label(
+                RichText::new(format!("{} models", results.len()))
+                    .small()
+                    .weak(),
+            );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let mut number = state.universe + 1;
                 if ui
@@ -464,9 +512,9 @@ impl LightDeskApp {
                 }
             });
         });
-        ui.separator();
+        ui.add_space(5.0);
         if results.is_empty() {
-            ui.label("No matches. Try a shorter name.");
+            ui.label(RichText::new("No matches. Try a shorter name.").weak());
         }
         let mut scroll = egui::ScrollArea::vertical()
             .auto_shrink([false, false])
@@ -489,27 +537,36 @@ impl LightDeskApp {
                 })
             })
             .filter(|pos| ui.ctx().layer_id_at(*pos) == Some(ui.layer_id()));
-        scroll.show_rows(ui, 68.0, results.len(), |ui, range| {
+        scroll.show_rows(ui, 76.0, results.len(), |ui, range| {
             for index in range {
                 let item = &mut results[index];
                 let profile = item.model();
                 let (r, response) = ui
-                    .allocate_exact_size(vec2(ui.available_width(), 68.0), Sense::click_and_drag());
+                    .allocate_exact_size(vec2(ui.available_width(), 76.0), Sense::click_and_drag());
                 let mut handle = r;
                 if profile.modes.len() > 1 {
-                    handle.max.y = r.min.y + 39.0;
+                    handle.max.y = r.min.y + 43.0;
                 }
                 if press.is_some_and(|p| handle.intersect(ui.clip_rect()).contains(p)) {
                     egui::DragAndDrop::set_payload(ui.ctx(), *item);
                 }
                 let painter = ui.painter();
+                let panel = ui.visuals().panel_fill;
                 let bg = if response.hovered() || response.dragged() {
-                    38
+                    panel.lerp_to_gamma(Color32::WHITE, 0.13)
                 } else {
-                    13
+                    panel.lerp_to_gamma(Color32::WHITE, 0.055)
                 };
-                painter.rect_filled(r, 8.0, Color32::from_white_alpha(bg));
-                let top = r.min + vec2(10.0, 6.0);
+                painter.rect_filled(r, 8.0, bg);
+                if response.hovered() || response.dragged() {
+                    painter.rect_stroke(
+                        r,
+                        8.0,
+                        Stroke::new(1.0, ACCENT.gamma_multiply(0.45)),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+                let top = r.min + vec2(12.0, 8.0);
                 let clipped =
                     painter.with_clip_rect(r.shrink2(vec2(6.0, 0.0)).intersect(ui.clip_rect()));
                 clipped.text(
@@ -523,8 +580,8 @@ impl LightDeskApp {
                     top + vec2(0.0, 16.0),
                     Align2::LEFT_TOP,
                     &profile.model,
-                    FontId::proportional(15.5),
-                    Color32::WHITE,
+                    FontId::proportional(16.0),
+                    ui.visuals().text_color(),
                 );
                 let mode = item.mode();
                 if profile.modes.len() == 1 {
@@ -533,11 +590,11 @@ impl LightDeskApp {
                         Align2::LEFT_TOP,
                         format!("{} · {} ch", mode.name, mode.footprint),
                         FontId::proportional(12.0),
-                        Color32::LIGHT_GRAY,
+                        ui.visuals().weak_text_color(),
                     );
                 } else {
                     let rect =
-                        Rect::from_min_size(top + vec2(0.0, 34.0), vec2(r.width() - 20.0, 24.0));
+                        Rect::from_min_size(top + vec2(0.0, 38.0), vec2(r.width() - 24.0, 24.0));
                     let mut child =
                         ui.new_child(egui::UiBuilder::new().id_salt(item.profile).max_rect(rect));
                     child.spacing_mut().button_padding.y = 2.0;
@@ -559,7 +616,7 @@ impl LightDeskApp {
             }
         });
         if ui
-            .small_button("Open Fixture Library  ·  License")
+            .add(egui::Button::new("Open Fixture Library  ·  License").small())
             .clicked()
         {
             state.license = true;
@@ -656,7 +713,12 @@ impl LightDeskApp {
         }
         let Some(draft) = &mut self.patch.edit else {
             ui.strong("Fixture settings");
-            ui.label("Select a light on stage to edit its name, mode, DMX address or height.");
+            ui.label(
+                RichText::new(
+                    "Select a light on stage to edit its name, mode, DMX address or height.",
+                )
+                .weak(),
+            );
             return;
         };
         let Some(model) = self.project.profile(draft.profile) else {
@@ -667,13 +729,17 @@ impl LightDeskApp {
             return;
         }
         ui.horizontal_wrapped(|ui| {
-            ui.strong(format!("{}  ·  {}", model.manufacturer, model.model));
+            ui.label(RichText::new(&model.manufacturer).small().color(ACCENT));
+            ui.label(RichText::new(&model.model).size(16.0).strong());
             if self.selection.len() > 1 {
-                ui.label(format!(
-                    "{} selected · Editing {} only",
-                    self.selection.len(),
-                    draft.name
-                ));
+                ui.label(
+                    RichText::new(format!(
+                        "{} selected · Editing {} only",
+                        self.selection.len(),
+                        draft.name
+                    ))
+                    .weak(),
+                );
             }
         });
         let mut mode = model
@@ -718,7 +784,7 @@ impl LightDeskApp {
             apply = ui
                 .add_enabled(
                     changed && valid.is_ok() && !draft.name.trim().is_empty(),
-                    egui::Button::new("Apply changes"),
+                    primary("Apply changes"),
                 )
                 .clicked();
             match valid {
@@ -767,6 +833,54 @@ mod tests {
             }
         }
         assert!(!matches("chauvet intimidator spot").is_empty());
+    }
+
+    #[test]
+    fn spot_wheels_move_in_black_and_use_the_correct_channels() {
+        use ld_core::Attribute as A;
+        for (search, mode, dim, color, gobo, red, pattern) in [
+            ("bsw200", 0, 6, 8, 9, 11, 11),
+            ("intimidator spot 150", 0, 8, 6, 9, 26, 8),
+            ("intimidator spot 150", 1, 5, 3, 6, 26, 8),
+        ] {
+            let mut p = Project::new("wheel test");
+            let mut item = matches(search)[0];
+            item.mode = mode;
+            let plan = Pending::new(&p, item, 0).plan(&p).unwrap();
+            let ids = install(&mut p, plan);
+            let mut engine = ld_engine::core::Core::new(p, &[]);
+            let set = |attribute, value| Command::SetProgrammer {
+                fixtures: ids.clone(),
+                attribute,
+                value,
+            };
+            engine.apply(set(A::Intensity, 1.), 0.);
+            engine.tick(0.);
+            assert_eq!(engine.dmx(0).unwrap()[dim - 1], 255);
+            engine.apply(set(A::ColorWheel, red as f32 / 255.), 0.01);
+            engine.tick(0.01);
+            assert_eq!(engine.dmx(0).unwrap()[dim - 1], 0);
+            engine.tick(0.12);
+            let dmx = engine.dmx(0).unwrap();
+            assert_eq!(dmx[dim - 1], 0);
+            assert_eq!(dmx[color - 1], red);
+            engine.apply(set(A::Gobo, pattern as f32 / 255.), 0.13);
+            engine.tick(0.13);
+            assert_eq!(engine.dmx(0).unwrap()[dim - 1], 0);
+            engine.tick(0.25);
+            assert_eq!(engine.dmx(0).unwrap()[gobo - 1], pattern);
+            if search == "bsw200" {
+                engine.apply(set(A::RotatingGobo, 19. / 255.), 0.3);
+                engine.tick(0.3);
+                engine.tick(0.42);
+                let dmx = engine.dmx(0).unwrap();
+                assert_eq!(&dmx[8..11], &[11, 19, 0]);
+                engine.tick(1.05);
+                assert_eq!(engine.dmx(0).unwrap()[dim - 1], 0);
+            }
+            engine.tick(1.5);
+            assert_eq!(engine.dmx(0).unwrap()[dim - 1], 255);
+        }
     }
 
     #[test]

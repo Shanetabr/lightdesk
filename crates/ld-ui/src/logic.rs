@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use ld_core::{EngineState, Id, VizFrame};
+use ld_core::{EngineState, Id, PreviewSource, VizFrame};
 
 /// Click on the plot: plain click selects only the hit fixture (or clears
 /// on empty space); shift-click toggles the hit fixture and never clears.
@@ -73,8 +73,12 @@ pub const ACTIVE_REPAINT: Duration = Duration::from_millis(33);
 /// visualizer exiting, at ~1 cheap frame per second.
 pub const IDLE_REPAINT: Duration = Duration::from_millis(1000);
 
-pub fn next_repaint(changed: bool, fading: bool) -> Duration {
-    if changed || fading {
+pub fn next_repaint(state: &EngineState, preview: PreviewSource, changed: bool) -> Duration {
+    let playing = match preview {
+        PreviewSource::Live => state.live_effects_running,
+        PreviewSource::Blind => state.blind_effects_running,
+    };
+    if changed || playing || fades_running(state) {
         ACTIVE_REPAINT
     } else {
         IDLE_REPAINT
@@ -192,14 +196,48 @@ mod tests {
     }
 
     #[test]
+    fn duplicate_snapshot_during_chorus_keeps_preview_awake() {
+        let project: ld_core::Project =
+            serde_json::from_str(include_str!("../../../examples/Chorus-Drift.ldshow")).unwrap();
+        let cue = project.cues[0].id;
+        let mut core = ld_engine::core::Core::new(project, &[]);
+        core.apply(ld_core::Command::ActivateCue { cue }, 0.0);
+        for tick in 0..=220 {
+            core.tick(tick as f64 / 44.0);
+        }
+        let mut s = EngineState::default();
+        core.fill_state(&mut s);
+        assert_eq!(s.cue_progress, vec![(cue, 1.0)]);
+        let before = core.viz(PreviewSource::Live).to_vec();
+        // A pointer event can redraw the same snapshot before the next tick.
+        let delay = next_repaint(&s, PreviewSource::Live, false);
+        core.tick(5.0 + 1.0 / 44.0);
+        assert_ne!(before, core.viz(PreviewSource::Live));
+        assert_eq!(delay, ACTIVE_REPAINT);
+        // Simulate a redundant repaint on every tick for a full minute.
+        for tick in 222..=2861 {
+            core.tick(tick as f64 / 44.0);
+            core.fill_state(&mut s);
+            assert_eq!(next_repaint(&s, PreviewSource::Live, false), ACTIVE_REPAINT);
+        }
+    }
+
+    #[test]
     fn repaint_policy() {
         let mut s = EngineState::default();
         assert!(!fades_running(&s));
         s.cue_progress.push((new_id(), 0.4));
         assert!(fades_running(&s));
-        assert_eq!(next_repaint(false, true), ACTIVE_REPAINT);
-        assert_eq!(next_repaint(true, false), ACTIVE_REPAINT);
-        assert_eq!(next_repaint(false, false), IDLE_REPAINT);
+        assert_eq!(next_repaint(&s, PreviewSource::Live, false), ACTIVE_REPAINT);
+        s.cue_progress[0].1 = 1.0;
+        assert_eq!(next_repaint(&s, PreviewSource::Live, true), ACTIVE_REPAINT);
+        assert_eq!(next_repaint(&s, PreviewSource::Live, false), IDLE_REPAINT);
+        s.blind_effects_running = true;
+        assert_eq!(next_repaint(&s, PreviewSource::Live, false), IDLE_REPAINT);
+        assert_eq!(
+            next_repaint(&s, PreviewSource::Blind, false),
+            ACTIVE_REPAINT
+        );
     }
 
     #[test]

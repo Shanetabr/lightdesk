@@ -4,7 +4,7 @@
 use ld_core::Attribute;
 
 /// Number of `Attribute` variants.
-pub const NATTR: usize = 26;
+pub const NATTR: usize = 27;
 
 /// Every attribute, in index order.
 pub const ALL: [Attribute; NATTR] = [
@@ -34,6 +34,7 @@ pub const ALL: [Attribute; NATTR] = [
     Attribute::Shutter,
     Attribute::Fog,
     Attribute::Control,
+    Attribute::RotatingGobo,
 ];
 
 /// Dense index of an attribute. Exhaustive match so a new variant in
@@ -66,6 +67,7 @@ pub const fn idx(a: Attribute) -> usize {
         Attribute::Shutter => 23,
         Attribute::Fog => 24,
         Attribute::Control => 25,
+        Attribute::RotatingGobo => 26,
     }
 }
 
@@ -91,7 +93,7 @@ pub const SHUTTER: usize = idx(Attribute::Shutter);
 pub fn is_stepped(a: usize) -> bool {
     matches!(
         ALL[a],
-        Attribute::ColorWheel | Attribute::Gobo | Attribute::Prism
+        Attribute::ColorWheel | Attribute::Gobo | Attribute::RotatingGobo | Attribute::Prism
     )
 }
 
@@ -103,6 +105,7 @@ pub fn is_discrete(a: usize) -> bool {
         ALL[a],
         Attribute::ColorWheel
             | Attribute::Gobo
+            | Attribute::RotatingGobo
             | Attribute::Prism
             | Attribute::Shutter
             | Attribute::Control

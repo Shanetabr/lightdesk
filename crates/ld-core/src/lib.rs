@@ -7,6 +7,7 @@
 //! Rules: no I/O, no threads, no heavy deps. Plain serde types only.
 
 pub mod api;
+pub mod chorus;
 pub mod color;
 pub mod fixture;
 pub mod output;

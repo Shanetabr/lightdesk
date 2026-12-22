@@ -30,6 +30,7 @@ pub struct FixtureMap {
     pub defaults: [f32; NATTR],
     pub invert_pan: bool,
     pub invert_tilt: bool,
+    pub fixed_wheel_mover: bool,
 }
 
 impl FixtureMap {
@@ -106,6 +107,10 @@ impl Patch {
                 });
             }
             seen.insert(pf.id, ());
+            let moving = profile.kind == ld_core::FixtureKind::MovingHead
+                || (has[attr::PAN] && has[attr::TILT]);
+            let mixing = (has[attr::RED] && has[attr::GREEN] && has[attr::BLUE])
+                || (has[attr::CYAN] && has[attr::MAGENTA] && has[attr::YELLOW]);
             if !universe_ids.contains(&pf.universe) {
                 universe_ids.push(pf.universe);
             }
@@ -120,6 +125,7 @@ impl Patch {
                     defaults,
                     invert_pan: pf.invert_pan,
                     invert_tilt: pf.invert_tilt,
+                    fixed_wheel_mover: moving && !mixing,
                 },
             ));
         }
@@ -395,6 +401,7 @@ mod tests {
             defaults: [0.0; NATTR],
             invert_pan: false,
             invert_tilt: false,
+            fixed_wheel_mover: false,
         }
     }
 

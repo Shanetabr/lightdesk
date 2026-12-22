@@ -104,8 +104,155 @@ impl Curve {
     }
 }
 
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Preset {
+    #[default]
+    Rose,
+    Ocean,
+    Amber,
+    Rainbow,
+    Aurora,
+    Sunset,
+    Fire,
+    Pulse,
+    Chase,
+    Alternating,
+}
+
+impl Preset {
+    const ALL: [Self; 10] = [
+        Self::Rose,
+        Self::Ocean,
+        Self::Amber,
+        Self::Rainbow,
+        Self::Aurora,
+        Self::Sunset,
+        Self::Fire,
+        Self::Pulse,
+        Self::Chase,
+        Self::Alternating,
+    ];
+    fn name(self) -> &'static str {
+        match self {
+            Self::Rose => "Rose",
+            Self::Ocean => "Ocean",
+            Self::Amber => "Amber",
+            Self::Rainbow => "Rainbow",
+            Self::Aurora => "Aurora",
+            Self::Sunset => "Sunset",
+            Self::Fire => "Fire",
+            Self::Pulse => "Soft pulse",
+            Self::Chase => "Chase",
+            Self::Alternating => "Alternating",
+        }
+    }
+    fn brightness(self) -> bool {
+        matches!(self, Self::Pulse | Self::Chase | Self::Alternating)
+    }
+    fn curve(self) -> Curve {
+        let mut curve = Curve::default();
+        match self {
+            Self::Rose | Self::Ocean | Self::Amber => {
+                let hue = match self {
+                    Self::Rose => 0.91,
+                    Self::Ocean => 0.57,
+                    _ => 0.085,
+                };
+                curve.keys = curve
+                    .keys
+                    .map(|[h, s, b]| [(h - 0.91 + hue).clamp(0.0, 1.0), s, b]);
+            }
+            Self::Rainbow | Self::Aurora | Self::Sunset => {
+                curve.rgb = true;
+                curve.duration = if self == Self::Sunset { 18.0 } else { 12.0 };
+                curve.offset = 0.08;
+                curve.keys = std::array::from_fn(|i| {
+                    let t = i as f32 / POINTS as f32;
+                    let wave = 0.5 - 0.5 * (t * std::f32::consts::TAU).cos();
+                    match self {
+                        Self::Rainbow => hsv_to_rgb(t, 1.0, 1.0),
+                        Self::Aurora => hsv_to_rgb(0.39 + 0.37 * wave, 0.85, 0.7 + 0.3 * wave),
+                        _ => hsv_to_rgb((0.78 + 0.32 * wave) % 1.0, 0.88, 0.65 + 0.35 * wave),
+                    }
+                });
+            }
+            Self::Fire => {
+                curve.duration = 1.6;
+                curve.offset = 0.17;
+                curve.keys = [0.38, 0.81, 0.59, 1.0, 0.72, 0.84, 0.41, 0.64]
+                    .map(|b| [0.012 + 0.085 * b, 1.0, b]);
+            }
+            Self::Pulse | Self::Chase | Self::Alternating => {
+                let (seconds, offset, levels) = match self {
+                    Self::Chase => (3.0, 0.125, [1.0, 0.4, 0.05, 0.05, 0.05, 0.05, 0.05, 0.4]),
+                    Self::Alternating => (2.0, 0.5, [1.0, 1.0, 0.9, 0.2, 0.1, 0.1, 0.2, 0.9]),
+                    _ => (4.0, 0.0, [1.0, 0.88, 0.6, 0.32, 0.2, 0.32, 0.6, 0.88]),
+                };
+                curve.duration = seconds;
+                curve.offset = offset;
+                curve.keys = levels.map(|v| [0.0, 0.0, v]);
+            }
+        }
+        curve
+    }
+}
+
+impl Editor {
+    fn targets_for(&self, project: &Project, ids: &[Id]) -> Vec<Id> {
+        if !self.preset.brightness() {
+            return rgb_fixtures(project, ids);
+        }
+        let rgb = rgb_fixtures(project, ids);
+        ids.iter()
+            .copied()
+            .filter(|id| {
+                rgb.contains(id)
+                    || project
+                        .fixture(*id)
+                        .and_then(|f| project.profile(f.profile)?.mode(&f.mode))
+                        .is_some_and(|m| {
+                            m.channels
+                                .iter()
+                                .any(|ch| ch.attribute == Attribute::Intensity)
+                        })
+            })
+            .collect()
+    }
+
+    fn effects(&self, project: &Project) -> Vec<Effect> {
+        let mut effects = self.curve.effects(&self.targets);
+        if self.preset.brightness() {
+            // Use the master dimmer for brightness and keep RGB emitters white.
+            // This also works with the engine's virtual dimmer on RGB-only PARs.
+            let rgb = rgb_fixtures(project, &self.targets);
+            for effect in &mut effects {
+                if effect.attribute == Attribute::Intensity {
+                    effect.samples = (0..RESOLUTION)
+                        .map(|i| self.curve.sample(i as f32 / RESOLUTION as f32)[2])
+                        .collect();
+                } else {
+                    effect.fixtures.retain(|id| rgb.contains(id));
+                    effect
+                        .samples
+                        .fill(if effect.attribute == Attribute::White {
+                            0.0
+                        } else {
+                            1.0
+                        });
+                }
+            }
+            effects.retain(|e| !e.fixtures.is_empty());
+        }
+        for effect in &mut effects {
+            effect.name = self.preset.name().to_owned();
+        }
+        effects
+    }
+}
+
 #[derive(Default)]
 pub struct Editor {
+    preset: Preset,
     curve: Curve,
     channel: usize,
     targets: Vec<Id>,
@@ -145,6 +292,10 @@ fn graph(ui: &mut Ui, editor: &mut Editor) {
         [CYAN, PINK, GOLD]
     };
     ui.horizontal(|ui| {
+        if editor.preset.brightness() {
+            ui.colored_label(GOLD, "●  Brightness");
+            return;
+        }
         for (i, name) in names.into_iter().enumerate() {
             ui.selectable_value(
                 &mut editor.channel,
@@ -288,13 +439,14 @@ impl LightDeskApp {
         };
         let editor = &mut self.color_editors[index];
         let before = editor.curve.clone();
+        let original = editor.preset;
         let mut toggle = false;
         let mut record = false;
         ui.horizontal(|ui| {
             Self::navigation(ui, &mut self.tab);
             ui.separator();
             let selected = if editor.targets.is_empty() {
-                rgb_fixtures(&self.project, &self.selection)
+                editor.targets_for(&self.project, &self.selection)
             } else {
                 editor.targets.clone()
             };
@@ -304,7 +456,7 @@ impl LightDeskApp {
                 .iter()
                 .find(|g| g.fixtures == selected)
                 .map(|g| g.name.clone())
-                .unwrap_or_else(|| format!("{} RGB fixtures", selected.len()));
+                .unwrap_or_else(|| format!("{} fixtures", selected.len()));
             ui.add_enabled_ui(editor.targets.is_empty(), |ui| {
                 ComboBox::from_id_salt("targets")
                     .selected_text(label)
@@ -318,8 +470,15 @@ impl LightDeskApp {
                                 self.selection = group.fixtures.clone();
                             }
                         }
-                        if ui.button("All RGB fixtures").clicked() {
-                            self.selection = rgb_fixtures(
+                        if ui
+                            .button(if editor.preset.brightness() {
+                                "All dimmable fixtures"
+                            } else {
+                                "All RGB fixtures"
+                            })
+                            .clicked()
+                        {
+                            self.selection = editor.targets_for(
                                 &self.project,
                                 &self
                                     .project
@@ -369,7 +528,10 @@ impl LightDeskApp {
                 ui.label("Cycle duration");
                 ui.add_space(8.0);
                 let playing = !editor.targets.is_empty();
-                let can_run = playing || !rgb_fixtures(&self.project, &self.selection).is_empty();
+                let can_run = playing
+                    || !editor
+                        .targets_for(&self.project, &self.selection)
+                        .is_empty();
                 let text = if playing {
                     "Stop effect"
                 } else if self.state.blind {
@@ -377,19 +539,19 @@ impl LightDeskApp {
                 } else {
                     "Run live"
                 };
-                let b = egui::Button::new(
-                    RichText::new(text)
-                        .strong()
-                        .color(Color32::from_rgb(30, 23, 39)),
-                )
-                .min_size(vec2(142.0, 33.0))
-                .fill(if playing { PINK } else { CYAN });
+                let b = crate::theme::playback(text, playing, 142.0);
                 toggle = ui
                     .add_enabled(can_run, b)
-                    .on_disabled_hover_text("Select RGB fixtures on stage or in the group menu")
+                    .on_disabled_hover_text(
+                        "Select compatible fixtures on stage or in the group menu",
+                    )
                     .clicked();
                 if !can_run {
-                    ui.label("Select RGB fixtures");
+                    ui.label(if editor.preset.brightness() {
+                        "Select dimmable lights"
+                    } else {
+                        "Select RGB fixtures"
+                    });
                 }
             });
             let width = available.x - 147.0 - 200.0 - ui.spacing().item_spacing.x * 2.0;
@@ -406,15 +568,36 @@ impl LightDeskApp {
                 ui.set_width(200.0);
                 ComboBox::from_id_salt("template")
                     .width(196.0)
-                    .selected_text("Select template…")
+                    .height(370.0)
+                    .selected_text(editor.preset.name())
                     .show_ui(ui, |ui| {
-                        for (name, hue) in [("Rose", 0.91), ("Ocean", 0.57), ("Amber", 0.085)] {
-                            if ui.button(name).clicked() {
-                                editor.curve.rgb = false;
-                                editor.channel = 0;
-                                editor.curve.keys = Curve::default()
-                                    .keys
-                                    .map(|[h, s, b]| [(h - 0.91 + hue).clamp(0.0, 1.0), s, b]);
+                        for preset in Preset::ALL {
+                            if preset == Preset::Pulse {
+                                ui.separator();
+                            }
+                            let compatible = editor.targets.is_empty()
+                                || preset.brightness()
+                                || rgb_fixtures(&self.project, &editor.targets).len()
+                                    == editor.targets.len();
+                            if ui
+                                .add_enabled(
+                                    compatible,
+                                    egui::Button::selectable(
+                                        editor.preset == preset,
+                                        preset.name(),
+                                    ),
+                                )
+                                .on_disabled_hover_text("Stop playback and select RGB fixtures")
+                                .clicked()
+                            {
+                                editor.preset = preset;
+                                editor.curve = preset.curve();
+                                editor.channel = if preset.brightness() || preset == Preset::Fire {
+                                    2
+                                } else {
+                                    0
+                                };
+                                ui.close();
                             }
                         }
                     });
@@ -463,26 +646,29 @@ impl LightDeskApp {
                     .clicked();
             });
         });
+        let preset_name = editor.preset.name();
         if toggle {
             if editor.targets.is_empty() {
-                editor.targets = rgb_fixtures(&self.project, &self.selection);
+                editor.targets = editor.targets_for(&self.project, &self.selection);
                 self.preview = source;
             } else {
                 editor.targets.clear();
             }
         }
-        if toggle || (!editor.targets.is_empty() && editor.curve != before) {
+        if toggle
+            || (!editor.targets.is_empty() && (editor.curve != before || editor.preset != original))
+        {
             let effects = if editor.targets.is_empty() {
                 vec![]
             } else {
-                editor.curve.effects(&editor.targets)
+                editor.effects(&self.project)
             };
             self.send(Command::SetProgrammerEffects { source, effects });
         }
         if record {
             let name = self.prog.record_name.trim();
             let name = if name.is_empty() {
-                format!("Color Effect {}", self.project.cues.len() + 1)
+                format!("{} {}", preset_name, self.project.cues.len() + 1)
             } else {
                 name.to_owned()
             };
@@ -499,6 +685,61 @@ impl LightDeskApp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn defaults_generate_distinct_looping_output_and_recordable_samples() {
+        let project: Project =
+            serde_json::from_str(include_str!("../../../examples/effects.json")).unwrap();
+        let ids: Vec<_> = project.fixtures.iter().take(2).map(|f| f.id).collect();
+        let mut signatures = Vec::new();
+        for preset in Preset::ALL {
+            let editor = Editor {
+                curve: preset.curve(),
+                preset,
+                targets: ids.clone(),
+                ..Default::default()
+            };
+            let fx = editor.effects(&project);
+            assert_eq!(editor.curve.sample(0.0), editor.curve.sample(1.0));
+            assert!(fx.iter().all(|e| e.samples.len() == RESOLUTION
+                && e.samples.iter().all(|s| (0.0..=1.0).contains(s))));
+            let signature: Vec<_> = fx.iter().map(|e| e.samples.clone()).collect();
+            assert!(!signatures.contains(&signature));
+            signatures.push(signature);
+            if preset.brightness() {
+                let level = fx
+                    .iter()
+                    .find(|e| e.attribute == Attribute::Intensity)
+                    .unwrap();
+                assert!(level.samples[0] > level.samples[64]);
+                assert_eq!(level.spread, editor.curve.offset * 2.0);
+            }
+        }
+    }
+
+    #[test]
+    fn chase_accepts_a_dimmer_without_writing_color_channels() {
+        let mut project: Project =
+            serde_json::from_str(include_str!("../../../examples/effects.json")).unwrap();
+        let f = &project.fixtures[0];
+        let ids = [f.id];
+        let profile = project
+            .profiles
+            .iter_mut()
+            .find(|p| p.id == f.profile)
+            .unwrap();
+        for m in &mut profile.modes {
+            m.channels.retain(|c| c.attribute == Attribute::Intensity);
+        }
+        let mut editor = Editor::default();
+        assert!(editor.targets_for(&project, &ids).is_empty());
+        editor.preset = Preset::Chase;
+        editor.curve = editor.preset.curve();
+        editor.targets = editor.targets_for(&project, &ids);
+        assert_eq!(editor.targets, ids);
+        let effects = editor.effects(&project);
+        assert_eq!(effects.len(), 1);
+        assert_eq!(effects[0].attribute, Attribute::Intensity);
+    }
     #[test]
     fn recorded_samples_follow_handles_and_fixture_order() {
         let ids = [ld_core::new_id(), ld_core::new_id()];

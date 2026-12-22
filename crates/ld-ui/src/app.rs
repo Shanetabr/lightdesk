@@ -23,6 +23,7 @@ pub enum Tab {
     Program,
     ColorEffect,
     Position,
+    Gobo,
     Patch,
 }
 
@@ -42,7 +43,7 @@ pub struct ProgrammerUi {
 impl Default for ProgrammerUi {
     fn default() -> Self {
         Self {
-            intensity: 1.0,
+            intensity: 0.0,
             rgb: [1.0, 1.0, 1.0],
             pan: 0.5,
             tilt: 0.5,
@@ -118,6 +119,10 @@ pub struct LightDeskApp {
     pub selection: Vec<Id>,
     pub drag_start: Option<egui::Pos2>,
     pub tab: Tab,
+    pub protect_wheels: bool,
+    pub confirm_disable_wheels: bool,
+    pub live_wheels_open: bool,
+    sent_wheel_protection: bool,
     pub color_editors: [crate::color_effect::Editor; 2],
     pub motion: [crate::position::Editor; 2],
     pub patch: crate::patch::PatchUi,
@@ -184,6 +189,10 @@ impl LightDeskApp {
             selection: vec![],
             drag_start: None,
             tab: Tab::Live,
+            protect_wheels: true,
+            confirm_disable_wheels: false,
+            live_wheels_open: false,
+            sent_wheel_protection: true,
             color_editors: Default::default(),
             motion: Default::default(),
             patch: Default::default(),
@@ -207,7 +216,22 @@ impl LightDeskApp {
         app
     }
 
+    pub fn protecting_wheels(&self) -> bool {
+        self.tab == Tab::Live && self.protect_wheels
+    }
+
+    fn sync_wheel_protection(&mut self) {
+        let enabled = self.protecting_wheels();
+        if enabled != self.sent_wheel_protection {
+            if let Some(engine) = &self.engine {
+                engine.send(Command::SetWheelProtection(enabled));
+                self.sent_wheel_protection = enabled;
+            }
+        }
+    }
+
     pub fn send(&mut self, cmd: Command) {
+        self.sync_wheel_protection();
         if let Some(e) = &self.engine {
             e.send(cmd);
         }
@@ -224,8 +248,10 @@ impl LightDeskApp {
         let key = output_key(&project);
         if self.engine.is_none() || self.engine_key.as_ref() != Some(&key) {
             self.restart_engine(&project);
+            self.sent_wheel_protection = true;
             self.engine_key = Some(key);
         }
+        self.sync_wheel_protection();
         if let Some(e) = &self.engine {
             e.send(Command::LoadProject(Box::new(project.clone())));
             self.seen_engine_project = e.project();
@@ -521,12 +547,13 @@ impl eframe::App for LightDeskApp {
         }
 
         self.draw(ui);
+        self.sync_wheel_protection();
 
         // Repaint policy: no continuous repaint. ~30 fps only while fades,
         // effects or state changes are visible; otherwise a 1 s poll.
-        let fast = self.kick || changed || logic::fades_running(&self.state);
+        let delay = logic::next_repaint(&self.state, self.preview, self.kick || changed);
         self.kick = false;
-        ctx.request_repaint_after(logic::next_repaint(fast, false));
+        ctx.request_repaint_after(delay);
     }
 
     fn on_exit(&mut self) {

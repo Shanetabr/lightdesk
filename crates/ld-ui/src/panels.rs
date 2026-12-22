@@ -16,32 +16,7 @@ use crate::visualizer::{Quality, VizStatus, FPS_CHOICES};
 pub const BLIND_BLUE: Color32 = Color32::from_rgb(30, 110, 235);
 pub const LIVE_RED: Color32 = Color32::from_rgb(210, 40, 40);
 const FREEZE_CYAN: Color32 = Color32::from_rgb(0, 150, 170);
-const ACCENT: Color32 = Color32::from_rgb(206, 179, 255);
-const MUTED: Color32 = Color32::from_rgb(190, 172, 204);
-const PANEL: Color32 = Color32::from_rgb(40, 30, 51);
-
-pub fn home_style(style: &mut egui::Style) {
-    style
-        .text_styles
-        .insert(egui::TextStyle::Small, FontId::proportional(11.5));
-    for text in [egui::TextStyle::Body, egui::TextStyle::Button] {
-        style.text_styles.insert(text, FontId::proportional(14.5));
-    }
-    style.spacing.button_padding = vec2(9.0, 5.0);
-    style.spacing.item_spacing = vec2(7.0, 4.0);
-    style.spacing.interact_size.y = 23.0;
-    let v = &mut style.visuals;
-    v.panel_fill = PANEL;
-    v.window_fill = PANEL;
-    v.extreme_bg_color = Color32::from_rgb(26, 19, 34);
-    v.widgets.noninteractive.bg_stroke.color = Color32::from_rgb(77, 59, 91);
-    v.widgets.noninteractive.fg_stroke.color = Color32::from_rgb(235, 227, 246);
-    v.widgets.inactive.fg_stroke.color = Color32::from_rgb(235, 227, 246);
-    v.widgets.inactive.weak_bg_fill = Color32::from_rgb(66, 50, 81);
-    v.widgets.hovered.weak_bg_fill = Color32::from_rgb(91, 70, 111);
-    v.selection.bg_fill = Color32::from_rgb(105, 76, 145);
-    v.selection.stroke = Stroke::new(1.0, ACCENT);
-}
+use crate::theme::{self, ACCENT, MUTED};
 
 pub const VIZ_TITLE: &str = "Enable 3D Visualizer?";
 pub const VIZ_BODY: &str = "The 3D visualizer uses additional CPU, GPU, and memory resources. Enabling it may increase system resource usage. Your live lighting output will continue operating independently.";
@@ -66,6 +41,7 @@ impl LightDeskApp {
         ui.selectable_value(tab, Tab::Patch, "Patch");
         ui.selectable_value(tab, Tab::ColorEffect, "Color Effect");
         ui.selectable_value(tab, Tab::Position, "Position Effect");
+        ui.selectable_value(tab, Tab::Gobo, "Gobo");
     }
 
     pub fn draw(&mut self, ui: &mut egui::Ui) {
@@ -76,12 +52,13 @@ impl LightDeskApp {
                 .round() as u8
         });
         self.stage_tint = Color32::from_rgb(r, g, b);
-        let panel = Color32::from_rgb(23, 24, 34).lerp_to_gamma(self.stage_tint, 0.53);
-        let widgets = panel.lerp_to_gamma(Color32::WHITE, 0.12);
-        let visuals = ui.visuals_mut();
-        visuals.widgets.inactive.weak_bg_fill = widgets;
-        visuals.selection.bg_fill = panel.lerp_to_gamma(Color32::WHITE, 0.24);
-        visuals.panel_fill = panel;
+        let panel = theme::panel(self.stage_tint);
+        // Menus and floating windows use the context style, not the parent panel.
+        if ui.ctx().global_style().visuals.panel_fill != panel {
+            ui.ctx()
+                .global_style_mut(|style| theme::apply(&mut style.visuals, panel));
+        }
+        theme::apply(ui.visuals_mut(), panel);
         egui::Panel::top("topbar").show(ui, |ui| self.top_bar(ui));
         if let Some(msg) = self.message.clone() {
             egui::Panel::top("message").show(ui, |ui| {
@@ -125,12 +102,26 @@ impl LightDeskApp {
                 .default_size(238.0)
                 .size_range(218.0..=ui.available_width() * 0.4)
                 .show(ui, |ui| self.sidebar(ui));
-            egui::Panel::bottom("playback")
-                .frame(frame)
-                .resizable(true)
-                .default_size(225.0)
-                .size_range(178.0..=ui.available_height() * 0.65)
-                .show(ui, |ui| self.bottom_tabs(ui));
+            let design = self.tab == Tab::Program;
+            let gobo = self.tab == Tab::Gobo;
+            egui::Panel::bottom(if design {
+                "design_controls"
+            } else if gobo {
+                "gobo_controls"
+            } else {
+                "playback"
+            })
+            .frame(frame)
+            .resizable(true)
+            .default_size(if design {
+                408.0
+            } else if gobo {
+                274.0
+            } else {
+                225.0
+            })
+            .size_range(178.0..=ui.available_height() * 0.65)
+            .show(ui, |ui| self.bottom_tabs(ui));
         }
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
@@ -236,7 +227,33 @@ impl LightDeskApp {
                     ACCENT,
                 );
             }
-            ui.label(RichText::new("LightDesk").size(17.0).strong().color(ACCENT));
+            ui.vertical(|ui| {
+                ui.set_width(128.);
+                ui.label(RichText::new("LightDesk").size(17.0).strong().color(ACCENT));
+                let live = self.tab == Tab::Live;
+                let mut checked = self.protecting_wheels();
+                let label = if live && !checked {
+                    RichText::new("Move in black").color(Color32::from_rgb(255, 187, 120))
+                } else {
+                    RichText::new("Move in black")
+                };
+                if ui
+                    .add_enabled(live, egui::Checkbox::new(&mut checked, label))
+                    .on_hover_text(
+                        "Keep fixed-color moving heads dark during live color and gobo changes.",
+                    )
+                    .on_disabled_hover_text(
+                        "Editing uses immediate changes. Switch to Live to change this setting.",
+                    )
+                    .changed()
+                {
+                    if checked {
+                        self.protect_wheels = true;
+                    } else {
+                        self.confirm_disable_wheels = true;
+                    }
+                }
+            });
             ui.separator();
             ui.vertical(|ui| {
                 ui.set_max_width(185.0);
@@ -363,6 +380,14 @@ impl LightDeskApp {
                 self.selection.clear();
             }
         });
+        if self.tab == Tab::Live
+            && ui
+                .add_enabled(!self.selection.is_empty(), Button::new("Live wheels…"))
+                .on_disabled_hover_text("Select a fixture first")
+                .clicked()
+        {
+            self.live_wheels_open = true;
+        }
         ui.add_space(5.0);
         ui.separator();
         let shift = ui.input(|i| i.modifiers.shift);
@@ -467,7 +492,7 @@ impl LightDeskApp {
                 }
             }
             let p = ui.painter();
-            p.rect_filled(rect, 7.0, Color32::from_rgb(20, 14, 28));
+            p.rect_filled(rect, 7.0, ui.visuals().extreme_bg_color);
             let mut fill = rect;
             fill.min.y = rect.bottom() - level * height;
             p.with_clip_rect(fill.intersect(ui.clip_rect()))
@@ -492,6 +517,11 @@ impl LightDeskApp {
                 });
                 ui.add_space(3.0);
                 match self.tab {
+                    Tab::Gobo => {
+                        egui::ScrollArea::both()
+                            .id_salt("gobos")
+                            .show(ui, |ui| self.wheel_tiles(ui, false));
+                    }
                     Tab::ColorEffect | Tab::Position | Tab::Patch => {}
                     Tab::Live => self.live_tab(ui),
                     Tab::Program => {
@@ -572,9 +602,9 @@ impl LightDeskApp {
                                             .min_size(vec2(w, 28.0))
                                             .truncate()
                                             .fill(if active {
-                                                Color32::from_rgb(99, 70, 135)
+                                                ui.visuals().selection.bg_fill
                                             } else {
-                                                Color32::from_rgb(60, 45, 74)
+                                                ui.visuals().widgets.inactive.weak_bg_fill
                                             })
                                             .stroke(Stroke::new(
                                                 if active { 1.8 } else { 0.8 },
@@ -668,7 +698,16 @@ impl LightDeskApp {
             .iter()
             .filter_map(|id| self.project.fixture(*id).map(|f| f.name.clone()))
             .collect();
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
+            ui.add_enabled_ui(n > 0, |ui| {
+                ui.label("Set intensity");
+                if ui
+                    .add(Slider::new(&mut self.prog.intensity, 0.0..=1.0))
+                    .changed()
+                {
+                    self.set_prog(Attribute::Intensity, self.prog.intensity);
+                }
+            });
             ui.label(RichText::new(format!("{n} fixture(s) selected")).strong());
             ui.label(RichText::new(names.join(", ")).weak());
             if self.state.blind {
@@ -684,17 +723,10 @@ impl LightDeskApp {
             ui.label("Click fixtures on the stage plot (shift-click or drag a box for more).");
         }
         ui.add_enabled_ui(n > 0, |ui| {
+            self.wheel_tiles(ui, true);
             ui.horizontal_top(|ui| {
                 ui.vertical(|ui| {
                     ui.set_width(260.0);
-                    ui.label("Intensity");
-                    if ui
-                        .add(Slider::new(&mut self.prog.intensity, 0.0..=1.0))
-                        .changed()
-                    {
-                        self.set_prog(Attribute::Intensity, self.prog.intensity);
-                    }
-                    ui.add_space(6.0);
                     ui.horizontal(|ui| {
                         ui.label("Color");
                         let before = self.prog.rgb;
@@ -759,10 +791,7 @@ impl LightDeskApp {
                             }
                         });
                     ui.horizontal(|ui| {
-                        if ui
-                            .add(Button::new(RichText::new("Record cue").strong()).fill(LIVE_RED))
-                            .clicked()
-                        {
+                        if ui.add(theme::primary("Record cue")).clicked() {
                             let name = if self.prog.record_name.trim().is_empty() {
                                 format!("Cue {}", project.cues.len() + 1)
                             } else {
@@ -792,21 +821,16 @@ impl LightDeskApp {
     fn pan_tilt_pad(&mut self, ui: &mut egui::Ui) {
         let (resp, painter) = ui.allocate_painter(vec2(170.0, 170.0), Sense::click_and_drag());
         let r = resp.rect;
-        painter.rect_filled(r, 4.0, Color32::from_gray(28));
+        painter.rect_filled(r, 10.0, ui.visuals().extreme_bg_color);
         painter.line_segment(
             [pos2(r.center().x, r.min.y), pos2(r.center().x, r.max.y)],
-            Stroke::new(1.0, Color32::from_gray(60)),
+            Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color),
         );
         painter.line_segment(
             [pos2(r.min.x, r.center().y), pos2(r.max.x, r.center().y)],
-            Stroke::new(1.0, Color32::from_gray(60)),
+            Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color),
         );
-        painter.rect_stroke(
-            r,
-            4.0,
-            Stroke::new(1.0, Color32::from_gray(90)),
-            StrokeKind::Inside,
-        );
+        painter.rect_stroke(r, 10.0, ui.visuals().window_stroke, StrokeKind::Inside);
         if let Some(p) = resp.interact_pointer_pos() {
             if resp.dragged() || resp.clicked() {
                 let (pan, tilt) = pad_to_pan_tilt(r, p);
@@ -921,30 +945,71 @@ impl LightDeskApp {
     // ---- dialogs ----
 
     fn dialogs(&mut self, ctx: &egui::Context) {
-        if self.viz_confirm {
-            let resp = egui::Modal::new(egui::Id::unique("viz_confirm")).show(ctx, |ui| {
-                ui.set_max_width(420.0);
-                ui.heading(VIZ_TITLE);
-                ui.add_space(6.0);
-                ui.label(VIZ_BODY);
-                ui.add_space(10.0);
-                let mut choice = None;
-                ui.horizontal(|ui| {
-                    if ui.button("Cancel").clicked() {
-                        choice = Some(false);
-                    }
-                    if ui
-                        .add(
-                            Button::new(RichText::new("Enable Visualizer").strong())
-                                .fill(BLIND_BLUE),
-                        )
-                        .clicked()
-                    {
-                        choice = Some(true);
-                    }
+        if self.tab != Tab::Live || self.selection.is_empty() {
+            self.live_wheels_open = false;
+        }
+        if self.live_wheels_open {
+            let mut open = true;
+            egui::Window::new("Live wheels")
+                .frame(theme::dialog_frame(ctx))
+                .open(&mut open)
+                .default_pos(pos2(18., (ctx.content_rect().height() - 565.).max(92.)))
+                .default_size(vec2(1050., 546.))
+                .max_width((ctx.content_rect().width() - 55.).max(300.))
+                .collapsible(false)
+                .show(ctx, |ui| {
+                    egui::ScrollArea::both()
+                        .id_salt("live_wheels")
+                        .show(ui, |ui| {
+                            self.wheel_tiles(ui, true);
+                            self.wheel_tiles(ui, false);
+                        });
                 });
-                choice
-            });
+            self.live_wheels_open = open;
+        }
+        if self.confirm_disable_wheels {
+            let response = egui::Modal::new(egui::Id::unique("disable_wheel_protection"))
+                .frame(theme::dialog_frame(ctx))
+                .show(ctx, |ui| {
+                    ui.set_width(390.);
+                    ui.heading("Turn off Move in black?");
+                    ui.add_space(6.);
+                    ui.label("Moving heads will stay lit while their color and gobo wheels turn. The audience may see intermediate colors and patterns during manual changes and cue playback.");
+                    ui.add_space(12.);
+                    ui.horizontal(|ui| {
+                        if ui.add(theme::primary("Cancel")).clicked() {
+                            self.confirm_disable_wheels = false;
+                        }
+                        if ui.button("Confirm").clicked() {
+                            self.protect_wheels = false;
+                            self.confirm_disable_wheels = false;
+                        }
+                    });
+                });
+            if response.should_close() {
+                self.confirm_disable_wheels = false;
+            }
+        }
+        if self.viz_confirm {
+            let resp = egui::Modal::new(egui::Id::unique("viz_confirm"))
+                .frame(theme::dialog_frame(ctx))
+                .show(ctx, |ui| {
+                    ui.set_max_width(420.0);
+                    ui.heading(VIZ_TITLE);
+                    ui.add_space(6.0);
+                    ui.label(VIZ_BODY);
+                    ui.add_space(10.0);
+                    let mut choice = None;
+                    ui.horizontal(|ui| {
+                        if ui.button("Cancel").clicked() {
+                            choice = Some(false);
+                        }
+                        if ui.add(theme::primary("Enable Visualizer")).clicked() {
+                            choice = Some(true);
+                        }
+                    });
+                    choice
+                });
             match resp.inner {
                 Some(true) => {
                     self.viz_confirm = false;
@@ -962,6 +1027,7 @@ impl LightDeskApp {
             let mut apply = false;
             let mut rescan = false;
             egui::Window::new("Reassign devices")
+                .frame(theme::dialog_frame(ctx))
                 .collapsible(false)
                 .open(&mut open)
                 .show(ctx, |ui| {
@@ -1036,7 +1102,7 @@ impl LightDeskApp {
                         if ui.button("Rescan").clicked() {
                             rescan = true;
                         }
-                        if ui.button("Apply").clicked() {
+                        if ui.add(theme::primary("Apply")).clicked() {
                             apply = true;
                         }
                     });

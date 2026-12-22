@@ -52,6 +52,8 @@ pub enum Attribute {
     Shutter,
     Fog,
     Control,
+    /// Pattern selector for a second, rotating wheel, separate from its motor.
+    RotatingGobo,
 }
 
 impl Attribute {

@@ -838,11 +838,99 @@ fn wheel_value_selects_range_centre_and_colour() {
     let mut c = core_with(&s, vec![a], vec![], vec![]);
     act(&mut c, ia, 0.0);
     c.tick(0.0);
+    assert_eq!(dmx(&c, MH1), 0);
+    assert_eq!(dmx(&c, MH1 + 5), 4);
+    c.tick(0.11);
+    assert_eq!(dmx(&c, MH1), 0);
     assert_eq!(dmx(&c, MH1 + 5), 14);
     let i = c.patch.index[&s.mh1];
     let v = &c.viz(PreviewSource::Live)[i];
     assert_eq!(v.rgb, [1.0, 0.0, 0.0]);
     assert_eq!(v.strobe_hz, 0.0);
+}
+
+#[test]
+fn mixing_heads_do_not_black_out_for_color_changes() {
+    for attrs in [
+        [Attribute::Red, Attribute::Green, Attribute::Blue],
+        [Attribute::Cyan, Attribute::Magenta, Attribute::Yellow],
+    ] {
+        let mut s = show();
+        let mode = &mut s.project.profiles[0].modes[0];
+        mode.footprint = 11;
+        for (i, a) in attrs.into_iter().enumerate() {
+            mode.channels.push(ch(a, 8 + i as u16));
+        }
+        let a = cue(
+            &[
+                (s.mh1, Attribute::Intensity, 1.),
+                (s.mh1, Attribute::ColorWheel, 17. / 255.),
+            ],
+            0.,
+            0.,
+        );
+        let id = a.id;
+        let mut c = core_with(&s, vec![a], vec![], vec![]);
+        act(&mut c, id, 0.);
+        c.tick(0.);
+        assert_eq!((dmx(&c, MH1), dmx(&c, MH1 + 5)), (255, 14));
+    }
+}
+
+#[test]
+fn preset_wheels_black_out_together_and_edit_changes_do_not_replay() {
+    let mut s = show();
+    let mut values = Values::new();
+    let slots = values.entry(s.mh1).or_default();
+    slots.insert(Attribute::ColorWheel, 17. / 255.);
+    slots.insert(Attribute::Gobo, 1.);
+    let id = new_id();
+    s.project.presets.push(ld_core::Preset {
+        id,
+        name: "red pattern".into(),
+        values,
+        effects: vec![],
+    });
+    let mut a = cue(
+        &[
+            (s.mh1, Attribute::Intensity, 1.),
+            (s.mh2, Attribute::Intensity, 1.),
+        ],
+        0.,
+        0.,
+    );
+    a.presets.push(id);
+    let cue_id = a.id;
+    let mut c = core_with(&s, vec![a], vec![], vec![]);
+    act(&mut c, cue_id, 0.);
+    c.tick(0.);
+    assert_eq!((dmx(&c, MH1), dmx(&c, MH2)), (0, 255));
+    c.tick(0.12);
+    assert_eq!((dmx(&c, MH1 + 5), dmx(&c, MH1 + 7)), (14, 255));
+    c.tick(1.);
+    assert_eq!(dmx(&c, MH1), 255);
+    let manual = |attribute, value| Command::SetProgrammer {
+        fixtures: vec![s.mh1],
+        attribute,
+        value,
+    };
+    c.apply(manual(Attribute::ColorWheel, 12. / 255.), 1.1);
+    c.tick(1.1);
+    assert_eq!(dmx(&c, MH1), 255, "same slot must not blink");
+    c.apply(Command::SetWheelProtection(false), 1.2);
+    c.apply(manual(Attribute::ColorWheel, 0.), 1.2);
+    c.apply(manual(Attribute::Gobo, 0.), 1.2);
+    c.tick(1.2);
+    assert_eq!(
+        (dmx(&c, MH1), dmx(&c, MH1 + 5), dmx(&c, MH1 + 7)),
+        (255, 4, 0)
+    );
+    c.apply(Command::SetWheelProtection(true), 1.3);
+    c.tick(1.3);
+    assert_eq!(dmx(&c, MH1), 255);
+    c.apply(Command::ClearProgrammer, 1.4);
+    c.tick(1.4);
+    assert_eq!(dmx(&c, MH1), 0, "return to preset is protected");
 }
 
 #[test]
@@ -863,7 +951,16 @@ fn discrete_attributes_snap_instead_of_fading() {
     c.tick(0.0);
     act(&mut c, ib, 0.0);
     c.tick(1.0);
+    assert_eq!(dmx(&c, MH1), 0);
+    assert_eq!(dmx(&c, MH1 + 7), 0);
+    assert_eq!(dmx(&c, PAR1), 255);
+    c.tick(1.12);
     assert_eq!(dmx(&c, MH1 + 7), 255);
+    assert_eq!(dmx(&c, MH1), 0);
+    c.tick(1.8);
+    assert_eq!(dmx(&c, MH1), 0);
+    c.tick(2.0);
+    assert_eq!(dmx(&c, MH1), 255);
 }
 
 #[test]
@@ -892,6 +989,44 @@ fn sine_effect(fixtures: Vec<Id>, rate: f32, spread: f32, beat_sync: bool) -> Ef
         amplitude: 0.5,
         spread,
     }
+}
+
+#[test]
+fn preview_activity_tracks_editor_source_and_freeze() {
+    let s = show();
+    let mut c = core_with(&s, vec![], vec![], vec![]);
+    let mut state = EngineState::default();
+    let mut pan = sine_effect(vec![s.mh1], 0.2, 0.0, false);
+    pan.attribute = Attribute::Pan;
+    c.apply(
+        Command::SetPositionEffects {
+            source: PreviewSource::Live,
+            effects: vec![pan],
+        },
+        0.0,
+    );
+    c.tick(0.0);
+    c.fill_state(&mut state);
+    assert!(state.live_effects_running && state.blind_effects_running);
+    c.apply(Command::SetFreeze(true), 0.1);
+    c.tick(0.1);
+    c.fill_state(&mut state);
+    assert!(!state.live_effects_running && state.blind_effects_running);
+    c.apply(Command::SetFreeze(false), 0.2);
+    c.apply(Command::ClearProgrammer, 0.2);
+    c.tick(0.2);
+    c.fill_state(&mut state);
+    assert!(!state.live_effects_running && !state.blind_effects_running);
+    c.apply(
+        Command::SetProgrammerEffects {
+            source: PreviewSource::Blind,
+            effects: vec![sine_effect(vec![s.par1], 0.5, 0.0, false)],
+        },
+        0.3,
+    );
+    c.tick(0.3);
+    c.fill_state(&mut state);
+    assert!(!state.live_effects_running && state.blind_effects_running);
 }
 
 #[test]
@@ -1387,4 +1522,146 @@ fn patch_keeps_cue_and_recordable_motion_with_other_programmer_effects() {
     c.apply(Command::ClearProgrammer, 0.52);
     c.tick(0.53);
     assert_eq!(c.live_value(s.mh1, Attribute::Pan), Some(0.5));
+}
+
+#[test]
+fn move_while_black_prepares_path_with_spread_and_respects_programmer() {
+    let s = show();
+    let dark = cue(
+        &[
+            (s.mh1, Attribute::Intensity, 0.0),
+            (s.mh2, Attribute::Intensity, 0.0),
+        ],
+        0.0,
+        0.0,
+    );
+    let mut next = cue(
+        &[
+            (s.mh1, Attribute::Intensity, 1.0),
+            (s.mh2, Attribute::Intensity, 1.0),
+        ],
+        0.0,
+        0.0,
+    );
+    let mut pan = sine_effect(vec![s.mh1, s.mh2], 1.0, 1.0, false);
+    pan.attribute = Attribute::Pan;
+    pan.samples = vec![0.25, 0.75];
+    let mut tilt = pan.clone();
+    tilt.id = new_id();
+    tilt.attribute = Attribute::Tilt;
+    tilt.samples = vec![0.8, 0.3];
+    next.effects = vec![pan, tilt];
+    let list = Cuelist {
+        id: new_id(),
+        name: "Motion".into(),
+        cues: vec![dark.id, next.id],
+    };
+    let go = Command::CuelistGo { cuelist: list.id };
+    for enabled in [false, true] {
+        next.move_while_black = enabled;
+        let mut c = core_with(
+            &s,
+            vec![dark.clone(), next.clone()],
+            vec![],
+            vec![list.clone()],
+        );
+        c.apply(go.clone(), 0.0);
+        c.apply(
+            Command::SetProgrammer {
+                fixtures: vec![s.mh1],
+                attribute: Attribute::Intensity,
+                value: 1.0,
+            },
+            0.0,
+        );
+        c.tick(0.0);
+        assert_eq!(dmx(&c, MH1 + 1), 128);
+        assert_eq!(dmx(&c, MH2), 0);
+        assert_eq!(dmx(&c, MH2 + 1), if enabled { 191 } else { 128 });
+        c.apply(Command::ClearProgrammer, 0.1);
+        c.tick(0.2);
+        c.tick(0.7);
+        assert_eq!(dmx(&c, MH1), 0);
+        assert_eq!(dmx(&c, MH1 + 1), if enabled { 64 } else { 128 });
+        assert_eq!(dmx(&c, MH1 + 3), if enabled { 204 } else { 128 });
+        c.apply(go.clone(), 0.7);
+        c.tick(0.7);
+        assert_eq!(dmx(&c, MH1), 255);
+        assert_eq!(dmx(&c, MH1 + 1), 64);
+    }
+}
+
+#[test]
+fn chorus_stays_dark_and_stationary_before_ramping_up() {
+    let s = show();
+    let cue = ld_core::chorus::cue(&s.project, &[s.mh1, s.mh2]).unwrap();
+    let id = cue.id;
+    let frame = new_id();
+    let mut c = core_with(&s, vec![], vec![], vec![]);
+    c.apply(
+        Command::AddCue {
+            cue: Box::new(cue),
+            frame,
+            page: None,
+        },
+        0.0,
+    );
+    assert_eq!(c.project.frames[0].cues, vec![id]);
+    c.tick(0.0);
+    act(&mut c, id, 1.0);
+    c.tick(1.01);
+    let start = [dmx(&c, MH1 + 1), dmx(&c, MH1 + 3)];
+    assert_ne!(start[1], 128);
+    for time in [1.1, 1.8, 2.49, 2.5] {
+        c.tick(time);
+        assert_eq!(dmx(&c, MH1), 0);
+        assert_eq!(dmx(&c, MH2), 0);
+        assert_eq!(start, [dmx(&c, MH1 + 1), dmx(&c, MH1 + 3)]);
+    }
+    c.tick(3.3);
+    assert!((1..=113).contains(&dmx(&c, MH1)));
+    c.tick(5.0);
+    assert!(dmx(&c, MH2) > 0);
+    assert_ne!(start, [dmx(&c, MH1 + 1), dmx(&c, MH1 + 3)]);
+    rel(&mut c, id, 5.1);
+    c.tick(7.2);
+    assert_eq!(dmx(&c, MH1), 0);
+}
+
+#[test]
+fn chorus_waits_for_previous_look_to_fade_before_starting_its_dark_hold() {
+    let s = show();
+    let prior = cue(
+        &[
+            (s.mh1, Attribute::Intensity, 1.0),
+            (s.mh1, Attribute::Pan, 0.23),
+        ],
+        0.0,
+        2.0,
+    );
+    let drift = ld_core::chorus::cue(&s.project, &[s.mh1]).unwrap();
+    let (one, two) = (prior.id, drift.id);
+    let frame = Frame {
+        id: new_id(),
+        name: "looks".into(),
+        cues: vec![one, two],
+        level: 1.0,
+        speed: 1.0,
+    };
+    let mut c = core_with(&s, vec![prior, drift], vec![frame], vec![]);
+    act(&mut c, one, 0.0);
+    c.tick(0.1);
+    act(&mut c, two, 0.2);
+    c.tick(2.0);
+    assert!(approx(c.live_value(s.mh1, Attribute::Pan).unwrap(), 0.23));
+    c.tick(2.21);
+    c.tick(2.24);
+    assert_eq!(dmx(&c, MH1), 0);
+    let target = dmx(&c, MH1 + 3);
+    assert!(target > 128);
+    c.tick(3.7);
+    assert_eq!(dmx(&c, MH1), 0);
+    assert_eq!(dmx(&c, MH1 + 3), target);
+    c.tick(4.5);
+    assert!(dmx(&c, MH1) > 0);
 }

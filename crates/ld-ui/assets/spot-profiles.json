@@ -1,0 +1,627 @@
+[
+  {
+    "id": "023a8c11-d5d1-413d-899b-4d7623b3cf03",
+    "manufacturer": "Betopper",
+    "model": "BSW200",
+    "physical": {"pan_range":540,"tilt_range":270,"beam_angle_min":7,"beam_angle_max":21},
+    "kind": "moving_head",
+    "modes": [
+      {
+        "name": "23-channel",
+        "footprint": 23,
+        "channels": [
+          {
+            "attribute": "pan",
+            "offset": 0,
+            "default": 0.5,
+            "fine_offset": 1
+          },
+          {
+            "attribute": "tilt",
+            "offset": 2,
+            "default": 0.5,
+            "fine_offset": 3
+          },
+          {
+            "attribute": "pan_tilt_speed",
+            "offset": 4
+          },
+          {
+            "attribute": "intensity",
+            "offset": 5
+          },
+          {
+            "attribute": "shutter",
+            "offset": 6
+          },
+          {
+            "attribute": "color_wheel",
+            "offset": 7,
+            "ranges": [
+              {
+                "from": 0,
+                "to": 7,
+                "label": "White",
+                "color": [
+                  1,
+                  1,
+                  1
+                ]
+              },
+              {
+                "from": 8,
+                "to": 15,
+                "label": "Red",
+                "color": [
+                  1,
+                  0,
+                  0
+                ]
+              },
+              {
+                "from": 16,
+                "to": 23,
+                "label": "Green",
+                "color": [
+                  0,
+                  1,
+                  0
+                ]
+              },
+              {
+                "from": 24,
+                "to": 31,
+                "label": "Blue",
+                "color": [
+                  0,
+                  0,
+                  1
+                ]
+              },
+              {
+                "from": 32,
+                "to": 39,
+                "label": "Yellow",
+                "color": [
+                  1,
+                  1,
+                  0
+                ]
+              },
+              {
+                "from": 40,
+                "to": 47,
+                "label": "Orange yellow",
+                "color": [
+                  1,
+                  0.6,
+                  0
+                ]
+              },
+              {
+                "from": 48,
+                "to": 55,
+                "label": "Rose red",
+                "color": [
+                  1,
+                  0.05,
+                  0.45
+                ]
+              },
+              {
+                "from": 56,
+                "to": 63,
+                "label": "Orange red",
+                "color": [
+                  1,
+                  0.23,
+                  0
+                ]
+              }
+            ]
+          },
+          {
+            "attribute": "gobo",
+            "offset": 8,
+            "ranges": [
+              {
+                "from": 0,
+                "to": 7,
+                "label": "Open"
+              },
+              {
+                "from": 8,
+                "to": 15,
+                "label": "Gobo 1"
+              },
+              {
+                "from": 16,
+                "to": 23,
+                "label": "Gobo 2"
+              },
+              {
+                "from": 24,
+                "to": 31,
+                "label": "Gobo 3"
+              },
+              {
+                "from": 32,
+                "to": 39,
+                "label": "Gobo 4"
+              },
+              {
+                "from": 40,
+                "to": 47,
+                "label": "Gobo 5"
+              },
+              {
+                "from": 48,
+                "to": 55,
+                "label": "Gobo 6"
+              },
+              {
+                "from": 56,
+                "to": 63,
+                "label": "Gobo 7"
+              }
+            ]
+          },
+          {
+            "attribute": "rotating_gobo",
+            "offset": 9,
+            "ranges": [
+              {
+                "from": 0,
+                "to": 7,
+                "label": "Open"
+              },
+              {
+                "from": 8,
+                "to": 15,
+                "label": "Gobo 1"
+              },
+              {
+                "from": 16,
+                "to": 23,
+                "label": "Gobo 2"
+              },
+              {
+                "from": 24,
+                "to": 31,
+                "label": "Gobo 3"
+              },
+              {
+                "from": 32,
+                "to": 39,
+                "label": "Gobo 4"
+              },
+              {
+                "from": 40,
+                "to": 47,
+                "label": "Gobo 5"
+              },
+              {
+                "from": 48,
+                "to": 55,
+                "label": "Gobo 6"
+              },
+              {
+                "from": 56,
+                "to": 63,
+                "label": "Gobo 7"
+              }
+            ]
+          },
+          {
+            "attribute": "gobo_rotation",
+            "offset": 10
+          },
+          {
+            "attribute": "prism",
+            "offset": 11
+          },
+          {
+            "attribute": "prism_rotation",
+            "offset": 12
+          },
+          {
+            "attribute": "frost",
+            "offset": 13
+          },
+          {
+            "attribute": "focus",
+            "offset": 14
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "19746fa9-964a-4755-96f3-db970d6263f8",
+    "manufacturer": "Chauvet DJ",
+    "model": "Intimidator Spot LED 150",
+    "kind": "moving_head",
+    "modes": [
+      {
+        "name": "11-channel",
+        "footprint": 11,
+        "channels": [
+          {
+            "attribute": "pan",
+            "offset": 0,
+            "default": 0.5,
+            "fine_offset": 2
+          },
+          {
+            "attribute": "tilt",
+            "offset": 1,
+            "default": 0.5,
+            "fine_offset": 3
+          },
+          {
+            "attribute": "pan_tilt_speed",
+            "offset": 4
+          },
+          {
+            "attribute": "color_wheel",
+            "offset": 5,
+            "ranges": [
+              {
+                "from": 0,
+                "to": 5,
+                "label": "White",
+                "color": [
+                  1,
+                  1,
+                  1
+                ]
+              },
+              {
+                "from": 6,
+                "to": 11,
+                "label": "Yellow",
+                "color": [
+                  1,
+                  1,
+                  0
+                ]
+              },
+              {
+                "from": 12,
+                "to": 17,
+                "label": "Magenta",
+                "color": [
+                  1,
+                  0,
+                  1
+                ]
+              },
+              {
+                "from": 18,
+                "to": 23,
+                "label": "Green",
+                "color": [
+                  0,
+                  1,
+                  0
+                ]
+              },
+              {
+                "from": 24,
+                "to": 29,
+                "label": "Red",
+                "color": [
+                  1,
+                  0,
+                  0
+                ]
+              },
+              {
+                "from": 30,
+                "to": 35,
+                "label": "Cyan",
+                "color": [
+                  0,
+                  1,
+                  1
+                ]
+              },
+              {
+                "from": 36,
+                "to": 41,
+                "label": "Orange",
+                "color": [
+                  1,
+                  0.4,
+                  0
+                ]
+              },
+              {
+                "from": 42,
+                "to": 47,
+                "label": "Blue",
+                "color": [
+                  0,
+                  0,
+                  1
+                ]
+              },
+              {
+                "from": 48,
+                "to": 53,
+                "label": "Light green",
+                "color": [
+                  0.55,
+                  1,
+                  0.18
+                ]
+              },
+              {
+                "from": 54,
+                "to": 63,
+                "label": "Amber",
+                "color": [
+                  1,
+                  0.65,
+                  0
+                ]
+              }
+            ]
+          },
+          {
+            "attribute": "shutter",
+            "offset": 6,
+            "default": 1
+          },
+          {
+            "attribute": "intensity",
+            "offset": 7
+          },
+          {
+            "attribute": "gobo",
+            "offset": 8,
+            "ranges": [
+              {
+                "from": 0,
+                "to": 5,
+                "label": "Open"
+              },
+              {
+                "from": 6,
+                "to": 11,
+                "label": "Pinwheel"
+              },
+              {
+                "from": 12,
+                "to": 17,
+                "label": "Speckle"
+              },
+              {
+                "from": 18,
+                "to": 23,
+                "label": "Dots"
+              },
+              {
+                "from": 24,
+                "to": 29,
+                "label": "Spiral"
+              },
+              {
+                "from": 30,
+                "to": 35,
+                "label": "Sunburst"
+              },
+              {
+                "from": 36,
+                "to": 41,
+                "label": "Stars"
+              },
+              {
+                "from": 42,
+                "to": 47,
+                "label": "Rings"
+              },
+              {
+                "from": 48,
+                "to": 53,
+                "label": "Swirl"
+              },
+              {
+                "from": 54,
+                "to": 63,
+                "label": "Segments"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "6-channel",
+        "footprint": 6,
+        "channels": [
+          {
+            "attribute": "pan",
+            "offset": 0,
+            "default": 0.5
+          },
+          {
+            "attribute": "tilt",
+            "offset": 1,
+            "default": 0.5
+          },
+          {
+            "attribute": "color_wheel",
+            "offset": 2,
+            "ranges": [
+              {
+                "from": 0,
+                "to": 5,
+                "label": "White",
+                "color": [
+                  1,
+                  1,
+                  1
+                ]
+              },
+              {
+                "from": 6,
+                "to": 11,
+                "label": "Yellow",
+                "color": [
+                  1,
+                  1,
+                  0
+                ]
+              },
+              {
+                "from": 12,
+                "to": 17,
+                "label": "Magenta",
+                "color": [
+                  1,
+                  0,
+                  1
+                ]
+              },
+              {
+                "from": 18,
+                "to": 23,
+                "label": "Green",
+                "color": [
+                  0,
+                  1,
+                  0
+                ]
+              },
+              {
+                "from": 24,
+                "to": 29,
+                "label": "Red",
+                "color": [
+                  1,
+                  0,
+                  0
+                ]
+              },
+              {
+                "from": 30,
+                "to": 35,
+                "label": "Cyan",
+                "color": [
+                  0,
+                  1,
+                  1
+                ]
+              },
+              {
+                "from": 36,
+                "to": 41,
+                "label": "Orange",
+                "color": [
+                  1,
+                  0.4,
+                  0
+                ]
+              },
+              {
+                "from": 42,
+                "to": 47,
+                "label": "Blue",
+                "color": [
+                  0,
+                  0,
+                  1
+                ]
+              },
+              {
+                "from": 48,
+                "to": 53,
+                "label": "Light green",
+                "color": [
+                  0.55,
+                  1,
+                  0.18
+                ]
+              },
+              {
+                "from": 54,
+                "to": 63,
+                "label": "Amber",
+                "color": [
+                  1,
+                  0.65,
+                  0
+                ]
+              }
+            ]
+          },
+          {
+            "attribute": "shutter",
+            "offset": 3,
+            "default": 1
+          },
+          {
+            "attribute": "intensity",
+            "offset": 4
+          },
+          {
+            "attribute": "gobo",
+            "offset": 5,
+            "ranges": [
+              {
+                "from": 0,
+                "to": 5,
+                "label": "Open"
+              },
+              {
+                "from": 6,
+                "to": 11,
+                "label": "Pinwheel"
+              },
+              {
+                "from": 12,
+                "to": 17,
+                "label": "Speckle"
+              },
+              {
+                "from": 18,
+                "to": 23,
+                "label": "Dots"
+              },
+              {
+                "from": 24,
+                "to": 29,
+                "label": "Spiral"
+              },
+              {
+                "from": 30,
+                "to": 35,
+                "label": "Sunburst"
+              },
+              {
+                "from": 36,
+                "to": 41,
+                "label": "Stars"
+              },
+              {
+                "from": 42,
+                "to": 47,
+                "label": "Rings"
+              },
+              {
+                "from": 48,
+                "to": 53,
+                "label": "Swirl"
+              },
+              {
+                "from": 54,
+                "to": 63,
+                "label": "Segments"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+]

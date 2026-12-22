@@ -251,6 +251,7 @@ fn empty_viz(id: Id) -> FixtureVizState {
 }
 
 pub struct Core {
+    wheels: Vec<WheelChange>,
     project: Project,
     project_rev: u64,
     output_universes: Vec<u16>,
@@ -270,6 +271,7 @@ pub struct Core {
     bpm: f32,
     blind: bool,
     freeze: bool,
+    wheel_protection: bool,
     blackout: bool,
     taps: Vec<f64>,
     time: f64,
@@ -310,6 +312,7 @@ impl Core {
             bpm: 120.0,
             blind: false,
             freeze: false,
+            wheel_protection: true,
             blackout: false,
             taps: Vec::with_capacity(8),
             time: 0.0,
@@ -323,6 +326,7 @@ impl Core {
             computed: vec![],
             out: vec![],
             viz_live: vec![],
+            wheels: vec![],
             viz_blind: vec![],
         };
         c.load(project);
@@ -355,10 +359,27 @@ impl Core {
     }
 
     fn rebuild_patch(&mut self) {
+        let mut previous: HashMap<_, _> = self
+            .patch
+            .fixtures
+            .iter()
+            .map(|f| f.id)
+            .zip(self.wheels.drain(..))
+            .collect();
         let old_ids = std::mem::take(&mut self.patch.universe_ids);
         let old_out = std::mem::take(&mut self.out);
         self.patch = Patch::build(&self.project, &self.output_universes);
         let n = self.patch.fixtures.len();
+        self.wheels = self
+            .patch
+            .fixtures
+            .iter()
+            .map(|f| {
+                previous
+                    .remove(&f.id)
+                    .unwrap_or_else(|| WheelChange::new(&f.defaults))
+            })
+            .collect();
         self.live = self.patch.fixtures.iter().map(|f| f.defaults).collect();
         self.blind_vals = self.live.clone();
         self.htp = vec![0.0; n];
@@ -567,6 +588,7 @@ impl Core {
             }
             Command::TapTempo => self.tap(at),
             Command::SetFreeze(b) => self.freeze = b,
+            Command::SetWheelProtection(on) => self.wheel_protection = on,
             Command::SetBlackout(b) => self.blackout = b,
             Command::SetBlind(b) => self.blind = b,
             Command::SetProgrammer {
@@ -604,6 +626,29 @@ impl Core {
                     self.prog_live.clear();
                 }
                 self.rebuild_programmer();
+            }
+            Command::AddCue { cue, frame, page } => {
+                if self.project.cue(cue.id).is_some() {
+                    return;
+                }
+                if self.project.frame(frame).is_none() {
+                    self.project.frames.push(ld_core::Frame {
+                        id: frame,
+                        name: "Effects".into(),
+                        level: 1.0,
+                        speed: 1.0,
+                        cues: vec![],
+                    });
+                    if let Some(p) = self.project.pages.iter_mut().find(|p| Some(p.id) == page) {
+                        p.frames.push(frame);
+                    }
+                }
+                if let Some(f) = self.project.frames.iter_mut().find(|f| f.id == frame) {
+                    f.cues.push(cue.id);
+                }
+                self.project.cues.push(*cue);
+                self.project_rev += 1;
+                self.rebuild_show();
             }
             Command::RecordCue { cue, name, frame } => self.record(cue, name, frame),
             Command::Shutdown => {}
@@ -760,13 +805,18 @@ impl Core {
             .iter()
             .map(|i| cd.mwb && *i < DARK_EPS)
             .collect::<Vec<bool>>();
+        let lead = if cd.mwb {
+            cd.timing.move_in_black.max(0.0)
+        } else {
+            0.0
+        };
         let ac = ActiveCue {
             cue: ci,
             id: cd.id,
             seq: 0,
             priority: cd.priority,
             phase: Phase::FadingIn,
-            start: at,
+            start: at + f64::from(lead),
             start_level: 0.0,
             level: 0.0,
             done: false,
@@ -874,7 +924,12 @@ impl Core {
                 } else {
                     0.0
                 };
-                self.cuelists[cl].follow_at = Some(at + (fade + hold.max(0.0)) as f64);
+                let lead = if self.cues[ci].mwb {
+                    t.move_in_black.max(0.0)
+                } else {
+                    0.0
+                };
+                self.cuelists[cl].follow_at = Some(at + (lead + fade + hold.max(0.0)) as f64);
             }
             self.activate(ci, at, Some(cl));
         }
@@ -890,7 +945,7 @@ impl Core {
         self.process_follows(now);
         self.advance(now, dt);
         self.merge(dt);
-        self.output();
+        self.output(dt);
     }
 
     fn process_follows(&mut self, now: f64) {
@@ -914,6 +969,54 @@ impl Core {
         for ac in self.active.iter_mut() {
             let cd = &self.cues[ac.cue];
             let elapsed = now - ac.start;
+            // A delayed cue sends its initial aim immediately via mwb_snap.
+            // Keep the dimmer and every oscillator stationary until the hold ends.
+            let mut effect_dt = dt;
+            if ac.phase == Phase::FadingIn && cd.mwb && cd.timing.move_in_black > 0.0 {
+                if self.freeze && ac.level == 0.0 {
+                    ac.start += dt;
+                    if let Some(follow) = ac
+                        .cuelist
+                        .and_then(|i| self.cuelists.get_mut(i))
+                        .and_then(|st| st.follow_at.as_mut())
+                    {
+                        *follow += dt;
+                    }
+                    continue;
+                }
+                // A previous cue may still be fading. Wait for darkness before
+                // sending the new aim, then allow the full travel time.
+                if ac.start_level == 0.0 && ac.level == 0.0 {
+                    let mut waiting = false;
+                    for ((snap, &used), &level) in ac
+                        .mwb_snap
+                        .iter_mut()
+                        .zip(&cd.lit_fx)
+                        .zip(&self.last_intensity)
+                    {
+                        if used && !*snap {
+                            *snap = level < DARK_EPS;
+                            waiting = true;
+                        }
+                    }
+                    if waiting {
+                        let until = now + f64::from(cd.timing.move_in_black);
+                        if let Some(follow) = ac
+                            .cuelist
+                            .and_then(|i| self.cuelists.get_mut(i))
+                            .and_then(|st| st.follow_at.as_mut())
+                        {
+                            *follow += until - ac.start;
+                        }
+                        ac.start = until;
+                        continue;
+                    }
+                }
+                if elapsed < 0.0 {
+                    continue;
+                }
+                effect_dt = dt.min(elapsed);
+            }
             match ac.phase {
                 Phase::FadingIn => {
                     let t = progress(elapsed, cd.timing.fade_in);
@@ -942,7 +1045,7 @@ impl Core {
             };
             for (ph, ef) in ac.fx_phase.iter_mut().zip(cd.effects.iter()) {
                 let base = if ef.beat_sync { bpm / 60.0 } else { 1.0 };
-                *ph += ef.rate as f64 * speed * base * dt;
+                *ph += ef.rate as f64 * speed * base * effect_dt;
             }
         }
         self.active.retain(|ac| !ac.done || ac.flash);
@@ -969,10 +1072,21 @@ impl Core {
             .filter(|a| a.flash || !matches!(a.phase, Phase::FadingOut { .. }))
         {
             let cd = &cues[ac.cue];
-            let frame_level = cd
-                .frame
-                .and_then(|f| project.frames.get(f))
-                .map_or(1.0, |f| sanitize(f.level));
+            // A pending dark start does not keep the previous look lit.
+            // Otherwise its future peak would pull the outgoing pan back
+            // toward home while the previous beam was still visible.
+            let waiting = cd.mwb
+                && cd.timing.move_in_black > 0.0
+                && ac.phase == Phase::FadingIn
+                && ac.level == 0.0
+                && !ac.flash;
+            let frame_level = if waiting {
+                0.0
+            } else {
+                cd.frame
+                    .and_then(|f| project.frames.get(f))
+                    .map_or(1.0, |f| sanitize(f.level))
+            };
             for e in cd
                 .entries
                 .iter()
@@ -1092,6 +1206,29 @@ impl Core {
     /// For each cuelist whose fades have all completed, pre-position dark
     /// fixtures to the next cue's MWB-eligible values.
     fn preload_cuelists(&mut self) {
+        if self.cuelists.is_empty() {
+            return;
+        }
+        // Preload runs before programmer overrides so manual aim wins. Include
+        // the live programmer's dimmer contribution when deciding what is dark.
+        let lit = &mut self.touched;
+        for (flag, values) in lit.iter_mut().zip(&self.live) {
+            *flag = values[attr::INTENSITY] >= DARK_EPS;
+        }
+        for e in &self.prog_live_flat {
+            if e.attr as usize == attr::INTENSITY && e.value >= DARK_EPS {
+                lit[e.fx as usize] = true;
+            }
+        }
+        for slot in [&self.programmer_fx[0], &self.position_fx[0]] {
+            for effect in &slot.compiled {
+                if effect.attr as usize == attr::INTENSITY {
+                    for (i, &fx) in effect.fixtures.iter().enumerate() {
+                        lit[fx as usize] |= effect.value(slot.phase, i) >= DARK_EPS;
+                    }
+                }
+            }
+        }
         for (cl, st) in self.cuelists.iter().enumerate() {
             let Some(cur) = st.current else { continue };
             let Some(next_id) = self
@@ -1118,14 +1255,28 @@ impl Core {
             }
             for e in &next.entries {
                 let (fx, a) = (e.fx as usize, e.attr as usize);
-                if attr::is_mwb_eligible(a) && self.live[fx][attr::INTENSITY] < DARK_EPS {
+                if attr::is_mwb_eligible(a) && !lit[fx] {
                     self.live[fx][a] = e.value;
+                }
+            }
+            // Position effects replace their static cue entries at compile time.
+            // Hold the first sample (including fixture spread) until GO.
+            for effect in &next.effects {
+                let a = effect.attr as usize;
+                if !matches!(a, attr::PAN | attr::TILT) {
+                    continue;
+                }
+                for (i, &fx) in effect.fixtures.iter().enumerate() {
+                    let fx = fx as usize;
+                    if !lit[fx] {
+                        self.live[fx][a] = effect.value(0.0, i);
+                    }
                 }
             }
         }
     }
 
-    fn output(&mut self) {
+    fn output(&mut self, dt: f64) {
         let gm_live = if self.blackout {
             0.0
         } else {
@@ -1138,6 +1289,15 @@ impl Core {
         for (i, fm) in self.patch.fixtures.iter().enumerate() {
             let v = &mut self.live[i];
             v[attr::INTENSITY] *= gm_live;
+            if !self.freeze && fm.fixed_wheel_mover && WHEELS.iter().any(|&a| fm.has[a]) {
+                if self.wheel_protection {
+                    self.wheels[i].apply(fm, v, dt);
+                } else {
+                    // Editing sends the target immediately. Returning to Live
+                    // must not replay an already completed change.
+                    self.wheels[i] = WheelChange::new(v);
+                }
+            }
             let b = &mut self.blind_vals[i];
             b[attr::INTENSITY] *= gm_blind;
             patch::fill_viz(&mut self.viz_blind[i], fm, b);
@@ -1248,7 +1408,104 @@ impl Core {
         st.bpm = self.bpm;
         st.blind = self.blind;
         st.freeze = self.freeze;
+        let editor_running = |slot: usize| {
+            [&self.programmer_fx[slot], &self.position_fx[slot]]
+                .iter()
+                .any(|fx| fx.compiled.first().is_some_and(|e| e.rate != 0.0))
+        };
+        let live_motion = editor_running(0)
+            || self.active.iter().any(|ac| {
+                let cue = &self.cues[ac.cue];
+                cue.effects.iter().any(|e| e.rate != 0.0)
+                    && cue
+                        .frame
+                        .and_then(|i| self.project.frames.get(i))
+                        .is_none_or(|f| !f.speed.is_finite() || f.speed > 0.0)
+            });
+        // Blind inherits the live mix before the live output freeze.
+        st.live_effects_running =
+            !self.freeze && (live_motion || self.wheels.iter().any(|w| w.remaining > 0.0));
+        st.blind_effects_running = live_motion || editor_running(1);
         st.blackout = self.blackout;
+    }
+}
+
+const WHEELS: [usize; 3] = [
+    attr::GOBO,
+    attr::idx(Attribute::RotatingGobo),
+    attr::COLOR_WHEEL,
+];
+
+// Operate after HTP merging so even an overlapping intensity cue goes dark.
+// Hold the old slot for several DMX frames, then allow mechanical travel
+// before fading back to the current mix. A new target restarts the hold.
+struct WheelChange {
+    sent: [f32; 3],
+    darkening: bool,
+    remaining: f64,
+}
+
+impl WheelChange {
+    fn new(defaults: &[f32; NATTR]) -> Self {
+        Self {
+            sent: WHEELS.map(|a| defaults[a]),
+            darkening: false,
+            remaining: 0.0,
+        }
+    }
+
+    fn apply(&mut self, fm: &patch::FixtureMap, v: &mut [f32; NATTR], dt: f64) {
+        let mut target = self.sent;
+        for (i, a) in WHEELS.into_iter().enumerate() {
+            if !fm.has[a] {
+                continue;
+            }
+            let ch = fm.channels.iter().find(|c| c.attr == a).unwrap();
+            // Compare actual slots, not tiny floating point changes inside one slot.
+            if let Some(r) = patch::find_range(&ch.ranges, (v[a] * 255.0).round() as u8) {
+                let old = (self.sent[i] * 255.0).round() as u8;
+                if !(r.from.min(r.to)..=r.from.max(r.to)).contains(&old) {
+                    target[i] = v[a];
+                }
+            } else if (self.sent[i] * 255.).round() != (v[a] * 255.).round() {
+                target[i] = v[a];
+            }
+        }
+        self.remaining = (self.remaining - dt).max(0.0);
+        if target != self.sent && !self.darkening {
+            self.darkening = true;
+            self.remaining = 0.10;
+        }
+        if self.darkening && self.remaining == 0.0 {
+            self.sent = target;
+            self.darkening = false;
+            self.remaining = 0.85;
+        }
+        if self.darkening {
+            v[attr::INTENSITY] = 0.0;
+        } else if self.remaining > 0.0 {
+            v[attr::INTENSITY] *= (1.0 - self.remaining / 0.15).max(0.0) as f32;
+        }
+        if !fm.has_intensity() && self.remaining > 0.0 {
+            // Some spots only have a shutter. Never guess its closed value.
+            if let Some(r) = fm
+                .channels
+                .iter()
+                .find(|c| c.attr == attr::SHUTTER)
+                .and_then(|ch| {
+                    ch.ranges.iter().find(|r| {
+                        r.label.eq_ignore_ascii_case("closed")
+                            || r.label.eq_ignore_ascii_case("blackout")
+                    })
+                })
+            {
+                v[attr::SHUTTER] = (r.from as f32 + r.to as f32) / 510.0;
+                v[attr::INTENSITY] = 0.0;
+            }
+        }
+        for (a, value) in WHEELS.into_iter().zip(self.sent) {
+            v[a] = value;
+        }
     }
 }
 

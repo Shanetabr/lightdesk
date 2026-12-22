@@ -209,6 +209,7 @@ fn preset(n: u128, name: &str, values: Values) -> Preset {
 
 fn fade(fade_in: f32, fade_out: f32, curve: FadeCurve) -> Timing {
     Timing {
+        move_in_black: 0.0,
         fade_in,
         fade_out,
         curve_in: curve,

@@ -367,6 +367,7 @@ impl LightDeskApp {
         let running = !editor.targets.is_empty();
         let mut toggle = false;
         let mut record = false;
+        let mut chorus = false;
         ui.horizontal(|ui| {
             Self::navigation(ui, &mut self.tab);
             ui.separator();
@@ -444,18 +445,14 @@ impl LightDeskApp {
                 toggle = ui
                     .add_enabled(
                         running || !movers(&self.project, &self.selection).is_empty(),
-                        egui::Button::new(egui::RichText::new(label).color(Color32::BLACK))
-                            .fill(if running {
-                                Color32::from_rgb(253, 141, 169)
-                            } else {
-                                INK
-                            })
-                            .min_size(vec2(136.0, 31.0)),
+                        crate::theme::playback(label, running, 136.0),
                     )
                     .clicked();
-                if !running {
-                    ui.label("Turn up intensity to see the beams.");
-                }
+                chorus=ui.add_enabled(!running && !movers(&self.project,&self.selection).is_empty(),
+                    egui::Button::new("+ Chorus Drift").min_size(vec2(136.0,29.0)))
+                    .on_hover_text("Create one Live cue with staggered horizontal sweeps, slow fades and a 1.5 s dark start.")
+                    .on_disabled_hover_text("Select moving heads and stop any running movement first.")
+                    .clicked();
             });
             ui.allocate_ui(
                 vec2(size.x - 338.0 - 2.0 * ui.spacing().item_spacing.x, size.y),
@@ -512,7 +509,7 @@ impl LightDeskApp {
             });
             let height = ui.max_rect().top() - 100.0;
             let diameter = height.clamp(188.0, 322.0);
-            let bg = self.stage_tint.lerp_to_gamma(Color32::BLACK, 0.59);
+
             egui::Window::new("Movement")
                 .title_bar(false)
                 .resizable(false)
@@ -521,13 +518,7 @@ impl LightDeskApp {
                     egui::pos2(0.0, 57.0),
                     egui::pos2(ui.max_rect().right(), ui.max_rect().top() - 14.0),
                 ))
-                .frame(
-                    egui::Frame::new()
-                        .fill(bg)
-                        .corner_radius(18)
-                        .inner_margin(10)
-                        .stroke(Stroke::new(1.0, Color32::from_white_alpha(50))),
-                )
+                .frame(crate::theme::dialog_frame(ui.ctx()).inner_margin(10))
                 .show(ui.ctx(), |ui| {
                     ui.horizontal(|ui| {
                         pad(ui, editor, diameter, current);
@@ -566,6 +557,41 @@ impl LightDeskApp {
                         });
                     });
                 });
+        }
+        if chorus {
+            let targets = movers(&self.project, &self.selection);
+            if let Some(mut cue) = ld_core::chorus::cue(&self.project, &targets) {
+                let page = self.project.pages.get(self.page);
+                let frame = page
+                    .and_then(|p| p.frames.first().copied())
+                    .or_else(|| {
+                        if page.is_none() {
+                            self.project.frames.first().map(|f| f.id)
+                        } else {
+                            None
+                        }
+                    })
+                    .unwrap_or_else(ld_core::new_id);
+                let mut n = 2;
+                while self.project.cues.iter().any(|c| c.name == cue.name) {
+                    cue.name = format!("{} {n}", ld_core::chorus::NAME);
+                    n += 1;
+                }
+                self.message = Some(format!(
+                    "Created {} for {} movers. Clear programmer overrides before playback.",
+                    cue.name,
+                    cue.values.len()
+                ));
+                self.send(Command::AddCue {
+                    cue: Box::new(cue),
+                    frame,
+                    page: page.map(|p| p.id),
+                });
+                self.tab = crate::app::Tab::Live;
+            } else {
+                self.message = Some("Choose moving heads with a dimmer or RGB channels.".into());
+            }
+            return;
         }
         if toggle {
             if running {

@@ -21,7 +21,9 @@ mod patch;
 mod plot;
 mod position;
 mod stage;
+mod theme;
 mod visualizer;
+mod wheels;
 
 use std::path::PathBuf;
 
@@ -130,7 +132,7 @@ fn main() -> eframe::Result {
                     .insert(0, "Segoe UI".into());
                 cc.egui_ctx.set_fonts(fonts);
             }
-            cc.egui_ctx.global_style_mut(panels::home_style);
+            cc.egui_ctx.global_style_mut(theme::home_style);
             Ok(Box::new(app::LightDeskApp::new(
                 cc.egui_ctx.clone(),
                 project,
