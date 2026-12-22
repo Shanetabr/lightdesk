@@ -35,6 +35,10 @@ pub struct Effect {
     pub fixtures: Vec<Id>,
     pub attribute: Attribute,
     pub waveform: Waveform,
+    /// Optional one-cycle lookup table for hand-edited curves. When present,
+    /// these normalized values replace the oscillator and wrap at the seam.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub samples: Vec<f32>,
     /// Cycles per second at speed modifier 1.0 (or per beat when `beat_sync`).
     pub rate: f32,
     #[serde(default)]

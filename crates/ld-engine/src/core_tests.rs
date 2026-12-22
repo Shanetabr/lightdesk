@@ -885,12 +885,48 @@ fn sine_effect(fixtures: Vec<Id>, rate: f32, spread: f32, beat_sync: bool) -> Ef
         fixtures,
         attribute: Attribute::Intensity,
         waveform: Waveform::Sine,
+        samples: vec![],
         rate,
         beat_sync,
         center: 0.5,
         amplitude: 0.5,
         spread,
     }
+}
+
+#[test]
+fn sampled_effect_records_from_blind_and_replays_in_live() {
+    let s = show();
+    let mut c = core_with(&s, vec![], vec![], vec![]);
+    let mut effect = sine_effect(vec![s.par1], 1.0, 0.0, false);
+    effect.samples = vec![0.25, 0.75];
+    c.apply(Command::SetBlind(true), 0.0);
+    c.apply(
+        Command::SetProgrammerEffects {
+            source: PreviewSource::Blind,
+            effects: vec![effect],
+        },
+        0.0,
+    );
+    c.tick(0.0);
+    assert_eq!(c.blind_value(s.par1, Attribute::Intensity), Some(0.25));
+    assert_eq!(dmx(&c, PAR1), 0);
+    let cue = new_id();
+    c.apply(
+        Command::RecordCue {
+            cue,
+            name: "Cycle".into(),
+            frame: None,
+        },
+        0.0,
+    );
+    c.apply(Command::ClearProgrammer, 0.0);
+    c.apply(Command::SetBlind(false), 0.0);
+    c.apply(Command::ActivateCue { cue }, 0.0);
+    c.tick(2.5);
+    assert_eq!(dmx(&c, PAR1), 191);
+    c.tick(2.75);
+    assert_eq!(dmx(&c, PAR1), 128);
 }
 
 #[test]
@@ -1289,4 +1325,66 @@ fn reactivating_a_fading_cue_does_not_jump() {
         i > 0.5 && i < 0.6,
         "fades up from the current level, got {i}"
     );
+}
+
+#[test]
+fn patch_keeps_cue_and_recordable_motion_with_other_programmer_effects() {
+    let s = show();
+    let a = cue(&[(s.mh1, Attribute::Intensity, 1.0)], 0.0, 0.0);
+    let id = a.id;
+    let mut c = core_with(&s, vec![a], vec![], vec![]);
+    act(&mut c, id, 0.0);
+    let mut pan = sine_effect(vec![s.mh1], 1.0, 0.0, false);
+    pan.attribute = Attribute::Pan;
+    pan.samples = vec![0.25, 0.75];
+    let mut color = sine_effect(vec![s.par1], 1.0, 0.0, false);
+    color.attribute = Attribute::Red;
+    color.samples = vec![0.6];
+    c.apply(
+        Command::SetProgrammerEffects {
+            source: PreviewSource::Live,
+            effects: vec![color],
+        },
+        0.0,
+    );
+    c.apply(
+        Command::SetPositionEffects {
+            source: PreviewSource::Live,
+            effects: vec![pan],
+        },
+        0.0,
+    );
+    c.tick(0.0);
+    assert_eq!(dmx(&c, MH1 + 1), 64);
+    let mut fixtures = s.project.fixtures.clone();
+    let mut extra = fixtures[0].clone();
+    extra.universe = 3;
+    extra.id = new_id();
+    fixtures.push(extra);
+    c.apply(
+        Command::PatchFixtures {
+            profiles: s.project.profiles.clone(),
+            fixtures,
+        },
+        0.1,
+    );
+    c.tick(0.5);
+    c.tick(0.51);
+    assert!(c.universe_ids().contains(&3));
+    assert_eq!(dmx(&c, MH1), 255);
+    assert_eq!(dmx(&c, MH1 + 1), 191);
+    assert_eq!(c.live_value(s.par1, Attribute::Red), Some(0.6));
+    let recorded = new_id();
+    c.apply(
+        Command::RecordCue {
+            cue: recorded,
+            name: "combined".into(),
+            frame: None,
+        },
+        0.51,
+    );
+    assert_eq!(c.project.cue(recorded).unwrap().effects.len(), 2);
+    c.apply(Command::ClearProgrammer, 0.52);
+    c.tick(0.53);
+    assert_eq!(c.live_value(s.mh1, Attribute::Pan), Some(0.5));
 }

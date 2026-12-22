@@ -11,12 +11,16 @@
 //! (examples/sanctuary.json) is opened if it can be found.
 
 mod app;
+mod color_effect;
 mod geometry;
 mod logic;
 mod midi;
 mod outputs;
 mod panels;
+mod patch;
 mod plot;
+mod position;
+mod stage;
 mod visualizer;
 
 use std::path::PathBuf;
@@ -113,6 +117,20 @@ fn main() -> eframe::Result {
         options,
         Box::new(move |cc| {
             cc.egui_ctx.set_visuals(egui::Visuals::dark());
+            #[cfg(target_os = "windows")]
+            if let Ok(font) = std::fs::read("C:/Windows/Fonts/segoeui.ttf") {
+                let mut fonts = egui::FontDefinitions::default();
+                fonts
+                    .font_data
+                    .insert("Segoe UI".into(), egui::FontData::from_owned(font).into());
+                fonts
+                    .families
+                    .entry(egui::FontFamily::Proportional)
+                    .or_default()
+                    .insert(0, "Segoe UI".into());
+                cc.egui_ctx.set_fonts(fonts);
+            }
+            cc.egui_ctx.global_style_mut(panels::home_style);
             Ok(Box::new(app::LightDeskApp::new(
                 cc.egui_ctx.clone(),
                 project,

@@ -13,6 +13,11 @@ use crate::{Attribute, Id, Project};
 pub enum Command {
     /// Replace the loaded show (engine keeps outputting the last frame while swapping).
     LoadProject(Box<Project>),
+    /// Append or edit fixtures without interrupting the running show.
+    PatchFixtures {
+        profiles: Vec<crate::FixtureProfile>,
+        fixtures: Vec<crate::PatchedFixture>,
+    },
     /// Activate a cue in its frame (deactivates the frame's other cue).
     ActivateCue {
         cue: Id,
@@ -53,6 +58,15 @@ pub enum Command {
         fixtures: Vec<Id>,
         attribute: Attribute,
         value: f32,
+    },
+    SetProgrammerEffects {
+        source: PreviewSource,
+        effects: Vec<crate::Effect>,
+    },
+    /// Replace the movement cycle independently of the color cycle.
+    SetPositionEffects {
+        source: PreviewSource,
+        effects: Vec<crate::Effect>,
     },
     ClearProgrammer,
     /// Store the programmer into a new or existing cue.

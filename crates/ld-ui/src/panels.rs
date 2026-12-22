@@ -16,7 +16,32 @@ use crate::visualizer::{Quality, VizStatus, FPS_CHOICES};
 pub const BLIND_BLUE: Color32 = Color32::from_rgb(30, 110, 235);
 pub const LIVE_RED: Color32 = Color32::from_rgb(210, 40, 40);
 const FREEZE_CYAN: Color32 = Color32::from_rgb(0, 150, 170);
-const ACCENT: Color32 = Color32::from_rgb(255, 196, 0);
+const ACCENT: Color32 = Color32::from_rgb(206, 179, 255);
+const MUTED: Color32 = Color32::from_rgb(190, 172, 204);
+const PANEL: Color32 = Color32::from_rgb(40, 30, 51);
+
+pub fn home_style(style: &mut egui::Style) {
+    style
+        .text_styles
+        .insert(egui::TextStyle::Small, FontId::proportional(11.5));
+    for text in [egui::TextStyle::Body, egui::TextStyle::Button] {
+        style.text_styles.insert(text, FontId::proportional(14.5));
+    }
+    style.spacing.button_padding = vec2(9.0, 5.0);
+    style.spacing.item_spacing = vec2(7.0, 4.0);
+    style.spacing.interact_size.y = 23.0;
+    let v = &mut style.visuals;
+    v.panel_fill = PANEL;
+    v.window_fill = PANEL;
+    v.extreme_bg_color = Color32::from_rgb(26, 19, 34);
+    v.widgets.noninteractive.bg_stroke.color = Color32::from_rgb(77, 59, 91);
+    v.widgets.noninteractive.fg_stroke.color = Color32::from_rgb(235, 227, 246);
+    v.widgets.inactive.fg_stroke.color = Color32::from_rgb(235, 227, 246);
+    v.widgets.inactive.weak_bg_fill = Color32::from_rgb(66, 50, 81);
+    v.widgets.hovered.weak_bg_fill = Color32::from_rgb(91, 70, 111);
+    v.selection.bg_fill = Color32::from_rgb(105, 76, 145);
+    v.selection.stroke = Stroke::new(1.0, ACCENT);
+}
 
 pub const VIZ_TITLE: &str = "Enable 3D Visualizer?";
 pub const VIZ_BODY: &str = "The 3D visualizer uses additional CPU, GPU, and memory resources. Enabling it may increase system resource usage. Your live lighting output will continue operating independently.";
@@ -35,8 +60,28 @@ fn toggle(ui: &mut egui::Ui, on: bool, label: &str, color: Color32) -> egui::Res
 }
 
 impl LightDeskApp {
+    pub fn navigation(ui: &mut egui::Ui, tab: &mut Tab) {
+        ui.selectable_value(tab, Tab::Live, "Live");
+        ui.selectable_value(tab, Tab::Program, "Design");
+        ui.selectable_value(tab, Tab::Patch, "Patch");
+        ui.selectable_value(tab, Tab::ColorEffect, "Color Effect");
+        ui.selectable_value(tab, Tab::Position, "Position Effect");
+    }
+
     pub fn draw(&mut self, ui: &mut egui::Ui) {
-        egui::Panel::top("menu").show(ui, |ui| self.menu_bar(ui));
+        let target = crate::stage::stage_color(&self.project, self.viz.as_ref());
+        let [r, g, b] = [(0, target.r()), (1, target.g()), (2, target.b())].map(|(i, c)| {
+            ui.ctx()
+                .animate_value_with_time(egui::Id::unique(("stage", i)), c as f32, 0.22)
+                .round() as u8
+        });
+        self.stage_tint = Color32::from_rgb(r, g, b);
+        let panel = Color32::from_rgb(23, 24, 34).lerp_to_gamma(self.stage_tint, 0.53);
+        let widgets = panel.lerp_to_gamma(Color32::WHITE, 0.12);
+        let visuals = ui.visuals_mut();
+        visuals.widgets.inactive.weak_bg_fill = widgets;
+        visuals.selection.bg_fill = panel.lerp_to_gamma(Color32::WHITE, 0.24);
+        visuals.panel_fill = panel;
         egui::Panel::top("topbar").show(ui, |ui| self.top_bar(ui));
         if let Some(msg) = self.message.clone() {
             egui::Panel::top("message").show(ui, |ui| {
@@ -48,62 +93,95 @@ impl LightDeskApp {
                 });
             });
         }
-        egui::Panel::bottom("tabs")
-            .resizable(true)
-            .default_size(290.0)
-            .show(ui, |ui| self.bottom_tabs(ui));
-        egui::Panel::right("dmx")
-            .resizable(true)
-            .default_size(300.0)
-            .show(ui, |ui| self.dmx_monitor(ui));
-        egui::CentralPanel::default().show(ui, |ui| self.stage_plot(ui));
+        let frame = egui::Frame::new().fill(panel).inner_margin(12);
+        if self.tab == Tab::Patch {
+            egui::Panel::right("patch_library")
+                .frame(frame)
+                .resizable(true)
+                .default_size(316.0)
+                .size_range(276.0..=ui.available_width().max(720.0) * 0.4)
+                .show(ui, |ui| self.library_panel(ui));
+            egui::Panel::bottom("patch_controls")
+                .frame(frame)
+                .show(ui, |ui| self.patch_controls(ui));
+        } else if self.tab == Tab::Position {
+            egui::Panel::bottom("position_effect")
+                .frame(frame)
+                .resizable(true)
+                .default_size((ui.available_height() * 0.34).max(255.0))
+                .size_range(236.0..=ui.available_height().max(460.0) * 0.56)
+                .show(ui, |ui| self.position_panel(ui));
+        } else if self.tab == Tab::ColorEffect {
+            egui::Panel::bottom("color_effect")
+                .frame(frame)
+                .resizable(true)
+                .default_size((ui.available_height() * 0.34).max(258.0))
+                .size_range(253.0..=ui.available_height().max(460.0) * 0.56)
+                .show(ui, |ui| self.color_panel(ui));
+        } else {
+            egui::Panel::right("fixtures")
+                .frame(frame)
+                .resizable(true)
+                .default_size(238.0)
+                .size_range(218.0..=ui.available_width() * 0.4)
+                .show(ui, |ui| self.sidebar(ui));
+            egui::Panel::bottom("playback")
+                .frame(frame)
+                .resizable(true)
+                .default_size(225.0)
+                .size_range(178.0..=ui.available_height() * 0.65)
+                .show(ui, |ui| self.bottom_tabs(ui));
+        }
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE)
+            .show(ui, |ui| self.stage_plot(ui));
         self.dialogs(ui.ctx());
     }
 
     fn menu_bar(&mut self, ui: &mut egui::Ui) {
-        egui::MenuBar::new().ui(ui, |ui| {
-            ui.menu_button("File", |ui| {
-                if ui.button("New").clicked() {
-                    self.new_project();
-                }
-                if ui.button("Open...").clicked() {
-                    self.open_dialog();
-                }
-                if ui.button("Import show...").clicked() {
-                    self.import_dialog();
-                }
-                if ui.button("Save").clicked() {
-                    self.save();
-                }
-                if ui.button("Save As...").clicked() {
-                    self.save_as();
-                }
-                ui.separator();
-                if ui.button("Reassign devices...").clicked() {
-                    self.reassign = Some(ReassignDialog::scan(&self.project.outputs));
-                }
-                ui.separator();
-                if ui.button("Quit").clicked() {
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-                }
-            });
-            ui.menu_button("Visualizer", |ui| {
-                ui.label("Quality");
-                for q in Quality::ALL {
-                    ui.radio_value(&mut self.viz_quality, q, q.label());
-                }
-                ui.separator();
-                ui.label("Frame rate");
-                for f in FPS_CHOICES {
-                    ui.radio_value(&mut self.viz_fps, f, format!("{f} fps"));
-                }
-            });
-            if let Some(m) = &self.midi {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(RichText::new(&m.status).small().weak());
-                });
+        ui.menu_button("File", |ui| {
+            if ui.button("New").clicked() {
+                self.new_project();
+            }
+            if ui.button("Open...").clicked() {
+                self.open_dialog();
+            }
+            if ui.button("Import show...").clicked() {
+                self.import_dialog();
+            }
+            if ui.button("Save").clicked() {
+                self.save();
+            }
+            if ui.button("Save As...").clicked() {
+                self.save_as();
+            }
+            ui.separator();
+            if ui.button("Reassign devices...").clicked() {
+                self.reassign = Some(ReassignDialog::scan(&self.project.outputs));
+            }
+            ui.separator();
+            if ui.button("Quit").clicked() {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
             }
         });
+        ui.menu_button("3D", |ui| {
+            self.viz_controls(ui);
+            ui.separator();
+            ui.label("Quality");
+            for q in Quality::ALL {
+                ui.radio_value(&mut self.viz_quality, q, q.label());
+            }
+            ui.separator();
+            ui.label("Frame rate");
+            for f in FPS_CHOICES {
+                ui.radio_value(&mut self.viz_fps, f, format!("{f} fps"));
+            }
+        });
+        if let Some(m) = &self.midi {
+            ui.menu_button("MIDI", |ui| {
+                ui.label(&m.status);
+            });
+        }
     }
 
     fn output_summary(&self) -> (String, Color32, String) {
@@ -148,11 +226,27 @@ impl LightDeskApp {
     fn top_bar(&mut self, ui: &mut egui::Ui) {
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            ui.label(RichText::new("LightDesk").strong().color(ACCENT));
+            ui.add_space(6.0);
+            let (logo, _) = ui.allocate_exact_size(vec2(25.0, 28.0), Sense::hover());
+            for (i, h) in [12.0, 23.0, 17.0].iter().enumerate() {
+                let center = logo.center() + vec2(7.0 * (i as f32 - 1.0), 0.0);
+                ui.painter().rect_filled(
+                    egui::Rect::from_center_size(center, vec2(4.0, *h)),
+                    2.0,
+                    ACCENT,
+                );
+            }
+            ui.label(RichText::new("LightDesk").size(17.0).strong().color(ACCENT));
             ui.separator();
             ui.vertical(|ui| {
+                ui.set_max_width(185.0);
                 let dirty = if self.dirty { " *" } else { "" };
-                ui.label(RichText::new(format!("{}{dirty}", self.project.name)).strong());
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(format!("{}{dirty}", self.project.name)).strong(),
+                    )
+                    .truncate(),
+                );
                 let (text, color, detail) = self.output_summary();
                 let r = ui.label(
                     RichText::new(format!("\u{25CF} {text}"))
@@ -165,67 +259,56 @@ impl LightDeskApp {
             });
             ui.separator();
 
-            let blind = self.state.blind;
-            if toggle(ui, blind, "BLIND", BLIND_BLUE)
-                .on_hover_text("Programmer edits go to the blind stream only")
-                .clicked()
-            {
-                self.send(Command::SetBlind(!blind));
-                // Follow the mode in the preview; the switch stays independent.
-                self.preview = if blind {
-                    PreviewSource::Live
-                } else {
-                    PreviewSource::Blind
-                };
-            }
-            let freeze = self.state.freeze;
-            if toggle(ui, freeze, "FREEZE", FREEZE_CYAN)
-                .on_hover_text("Hold physical output at the current frame")
-                .clicked()
-            {
-                self.send(Command::SetFreeze(!freeze));
-            }
-            let bo = self.state.blackout;
-            if toggle(ui, bo, "BLACKOUT", LIVE_RED).clicked() {
-                self.send(Command::SetBlackout(!bo));
-            }
-            ui.separator();
-
-            ui.label("Master");
-            let mut gm = self.state.grand_master;
-            if ui
-                .add(Slider::new(&mut gm, 0.0..=1.0).show_value(false))
-                .changed()
-            {
-                self.state.grand_master = gm;
-                self.send(Command::SetGrandMaster(gm));
-            }
-            ui.label(format!("{:>3.0}%", gm * 100.0));
-            ui.separator();
-
-            ui.label("BPM");
-            let mut bpm = self.state.bpm;
-            // No clamp_existing_to_range: before the engine's first snapshot
-            // bpm is 0.0, and clamping would "change" it to 20 and send that.
-            let r = ui.add(
-                egui::DragValue::new(&mut bpm)
-                    .range(BPM_RANGE)
-                    .clamp_existing_to_range(false)
-                    .speed(0.5)
-                    .fixed_decimals(1),
-            );
-            if r.changed() {
-                if let Some(bpm) = bpm_edit(self.state.bpm, bpm) {
-                    self.state.bpm = bpm;
-                    self.send(Command::SetBpm(bpm));
+            self.menu_bar(ui);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let blind = self.state.blind;
+                if toggle(ui, blind, "BLIND", BLIND_BLUE)
+                    .on_hover_text("Programmer edits go to the blind stream only")
+                    .clicked()
+                {
+                    self.send(Command::SetBlind(!blind));
+                    // Follow the mode in the preview; the switch stays independent.
+                    self.preview = if blind {
+                        PreviewSource::Live
+                    } else {
+                        PreviewSource::Blind
+                    };
                 }
-            }
-            r.on_hover_text(fmt_bpm(self.state.bpm));
-            if ui.button("Tap").clicked() {
-                self.send(Command::TapTempo);
-            }
-            ui.separator();
-            self.viz_controls(ui);
+                let freeze = self.state.freeze;
+                if toggle(ui, freeze, "FREEZE", FREEZE_CYAN)
+                    .on_hover_text("Hold physical output at the current frame")
+                    .clicked()
+                {
+                    self.send(Command::SetFreeze(!freeze));
+                }
+                let bo = self.state.blackout;
+                if toggle(ui, bo, "BLACKOUT", LIVE_RED).clicked() {
+                    self.send(Command::SetBlackout(!bo));
+                }
+                ui.separator();
+
+                if ui.button("Tap").clicked() {
+                    self.send(Command::TapTempo);
+                }
+                let mut bpm = self.state.bpm;
+                // No clamp_existing_to_range: before the engine's first snapshot
+                // bpm is 0.0, and clamping would "change" it to 20 and send that.
+                let r = ui.add(
+                    egui::DragValue::new(&mut bpm)
+                        .range(BPM_RANGE)
+                        .clamp_existing_to_range(false)
+                        .speed(0.5)
+                        .fixed_decimals(1),
+                );
+                if r.changed() {
+                    if let Some(bpm) = bpm_edit(self.state.bpm, bpm) {
+                        self.state.bpm = bpm;
+                        self.send(Command::SetBpm(bpm));
+                    }
+                }
+                r.on_hover_text(fmt_bpm(self.state.bpm));
+                ui.label("BPM");
+            });
         });
         ui.add_space(4.0);
     }
@@ -252,20 +335,173 @@ impl LightDeskApp {
 
     // ---- bottom tabs ----
 
-    fn bottom_tabs(&mut self, ui: &mut egui::Ui) {
+    fn sidebar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            ui.selectable_value(&mut self.tab, Tab::Live, RichText::new("Live").strong());
-            ui.selectable_value(
-                &mut self.tab,
-                Tab::Program,
-                RichText::new("Program").strong(),
-            );
+            ui.selectable_value(&mut self.show_dmx, false, "Fixtures");
+            ui.selectable_value(&mut self.show_dmx, true, "DMX");
         });
+        ui.add_space(6.0);
         ui.separator();
-        match self.tab {
-            Tab::Live => self.live_tab(ui),
-            Tab::Program => self.program_tab(ui),
+        if self.show_dmx {
+            self.dmx_monitor(ui);
+            return;
         }
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("Preview").weak());
+            let before = self.preview;
+            ui.selectable_value(&mut self.preview, PreviewSource::Live, "Live");
+            ui.selectable_value(&mut self.preview, PreviewSource::Blind, "Blind");
+            self.kick |= before != self.preview;
+        });
+        let project = self.project.clone();
+        ui.horizontal(|ui| {
+            ui.label(format!("{} selected", self.selection.len()));
+            if ui.button("All").clicked() {
+                self.selection = project.fixtures.iter().map(|f| f.id).collect();
+            }
+            if ui.button("Clear").clicked() {
+                self.selection.clear();
+            }
+        });
+        ui.add_space(5.0);
+        ui.separator();
+        let shift = ui.input(|i| i.modifiers.shift);
+        let mut group_hit = None;
+        let mut fixture_hit = None;
+        let viz = self.viz_map();
+        let ungrouped: Vec<_> = project
+            .fixtures
+            .iter()
+            .filter(|f| !project.groups.iter().any(|g| g.fixtures.contains(&f.id)))
+            .map(|f| f.id)
+            .collect();
+        let groups = project
+            .groups
+            .iter()
+            .map(|g| (Some(g.id), g.name.as_str(), g.fixtures.as_slice()))
+            .chain((!ungrouped.is_empty()).then_some((None, "Ungrouped", ungrouped.as_slice())));
+        egui::ScrollArea::vertical()
+            .id_salt("fixture_tree")
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                for (id, name, ids) in groups {
+                    let key = ui.make_persistent_id(("group", id));
+                    egui::collapsing_header::CollapsingState::load_with_default_open(
+                        ui.ctx(),
+                        key,
+                        true,
+                    )
+                    .show_header(ui, |ui| {
+                        let selected =
+                            !ids.is_empty() && ids.iter().all(|id| self.selection.contains(id));
+                        if ui
+                            .selectable_label(selected, RichText::new(name).strong())
+                            .clicked()
+                        {
+                            group_hit = Some(ids);
+                        }
+                        ui.label(RichText::new(ids.len().to_string()).small().weak());
+                    })
+                    .body(|ui| {
+                        for id in ids {
+                            let Some(f) = project.fixture(*id) else {
+                                continue;
+                            };
+                            let level = viz.get(id).map_or(0.0, |v| v.intensity);
+                            let color = viz
+                                .get(id)
+                                .filter(|_| level > 0.0)
+                                .map(|v| crate::plot::fixture_color(v.rgb, level))
+                                .unwrap_or(MUTED);
+                            ui.horizontal(|ui| {
+                                let (r, _) =
+                                    ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
+                                ui.painter().circle_filled(r.center(), 3.5, color);
+                                let item = ui
+                                    .selectable_label(self.selection.contains(id), &f.name)
+                                    .on_hover_text(format!(
+                                        "Universe {} · Address {}",
+                                        f.universe + 1,
+                                        f.address
+                                    ));
+                                if item.clicked() {
+                                    fixture_hit = Some(*id);
+                                }
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        ui.label(
+                                            RichText::new(format!("{:.0}%", level * 100.0))
+                                                .small()
+                                                .color(MUTED),
+                                        );
+                                    },
+                                );
+                            });
+                        }
+                    });
+                    ui.add_space(4.0);
+                }
+            });
+        if let Some(ids) = group_hit {
+            crate::logic::apply_box(&mut self.selection, ids, shift);
+        }
+        if let Some(id) = fixture_hit {
+            crate::logic::apply_click(&mut self.selection, Some(id), shift);
+        }
+    }
+
+    fn master(&mut self, ui: &mut egui::Ui) {
+        ui.vertical_centered(|ui| {
+            ui.set_width(62.0);
+            ui.strong("Master");
+            let height = (ui.available_height() - 25.0).max(55.0);
+            let (rect, response) =
+                ui.allocate_exact_size(vec2(39.0, height), Sense::click_and_drag());
+            let mut level = self.state.grand_master;
+            if let Some(p) = response.interact_pointer_pos() {
+                let value = ((rect.bottom() - p.y - 3.0) / (height - 6.0)).clamp(0.0, 1.0);
+                if value != level {
+                    level = value;
+                    self.send(Command::SetGrandMaster(level));
+                }
+            }
+            let p = ui.painter();
+            p.rect_filled(rect, 7.0, Color32::from_rgb(20, 14, 28));
+            let mut fill = rect;
+            fill.min.y = rect.bottom() - level * height;
+            p.with_clip_rect(fill.intersect(ui.clip_rect()))
+                .rect_filled(rect, 7.0, ACCENT);
+            ui.label(format!("{:.0}%", level * 100.0));
+        });
+    }
+
+    fn bottom_tabs(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_top(|ui| {
+            ui.allocate_ui(vec2(62.0, ui.available_height()), |ui| self.master(ui));
+            ui.separator();
+            ui.vertical(|ui| {
+                ui.horizontal(|ui| {
+                    Self::navigation(ui, &mut self.tab);
+                    if self.tab == Tab::Live && self.project.pages.len() > 1 {
+                        ui.separator();
+                        for (i, p) in self.project.pages.iter().enumerate() {
+                            ui.selectable_value(&mut self.page, i, &p.name);
+                        }
+                    }
+                });
+                ui.add_space(3.0);
+                match self.tab {
+                    Tab::ColorEffect | Tab::Position | Tab::Patch => {}
+                    Tab::Live => self.live_tab(ui),
+                    Tab::Program => {
+                        egui::ScrollArea::both()
+                            .id_salt("design")
+                            .show(ui, |ui| self.program_tab(ui));
+                    }
+                }
+            });
+        });
     }
 
     fn page_frames(&self) -> Vec<Id> {
@@ -277,32 +513,25 @@ impl LightDeskApp {
 
     fn live_tab(&mut self, ui: &mut egui::Ui) {
         let project = std::sync::Arc::clone(&self.project);
-        if project.pages.len() > 1 {
-            ui.horizontal(|ui| {
-                ui.label("Page");
-                for (i, p) in project.pages.iter().enumerate() {
-                    ui.selectable_value(&mut self.page, i, &p.name);
-                }
-            });
-        }
+        let frames = self.page_frames();
+        let n = frames.len() + usize::from(!project.cuelists.is_empty());
+        let width = ((ui.available_width() + 7.0) / n.max(1) as f32 - 23.0).clamp(180.0, 335.0);
         egui::ScrollArea::both().id_salt("frames").show(ui, |ui| {
             ui.horizontal_top(|ui| {
-                for fid in self.page_frames() {
+                for fid in frames {
                     let Some(frame) = project.frame(fid) else {
                         continue;
                     };
                     ui.group(|ui| {
-                        ui.set_width(150.0);
+                        ui.set_width(width);
+                        ui.set_min_height(118.0);
                         ui.vertical(|ui| {
-                            ui.label(RichText::new(&frame.name).strong());
-                            ui.horizontal_top(|ui| {
+                            ui.horizontal(|ui| {
+                                ui.strong(&frame.name);
                                 let mut lvl = self.frame_level(fid);
+                                ui.spacing_mut().slider_width = (width - 106.0).clamp(46.0, 95.0);
                                 if ui
-                                    .add(
-                                        Slider::new(&mut lvl, 0.0..=1.0)
-                                            .vertical()
-                                            .show_value(false),
-                                    )
+                                    .add(Slider::new(&mut lvl, 0.0..=1.0).show_value(false))
                                     .on_hover_text(format!("{:.0}%", lvl * 100.0))
                                     .changed()
                                 {
@@ -311,8 +540,15 @@ impl LightDeskApp {
                                         level: lvl,
                                     });
                                 }
-                                ui.vertical(|ui| {
-                                    for cid in &frame.cues {
+                            });
+                            egui::Grid::new(fid)
+                                .num_columns(2)
+                                .spacing([5.0, 4.0])
+                                .show(ui, |ui| {
+                                    for (i, cid) in frame.cues.iter().enumerate() {
+                                        if i > 0 && i % 2 == 0 {
+                                            ui.end_row();
+                                        }
                                         let Some(cue) = project.cue(*cid) else {
                                             continue;
                                         };
@@ -330,21 +566,32 @@ impl LightDeskApp {
                                         let base = cue
                                             .color
                                             .map(|[r, g, b]| egui::Rgba::from_rgb(r, g, b).into());
-                                        let mut b =
-                                            Button::new(RichText::new(label).color(if active {
-                                                Color32::BLACK
+                                        let tint = base.unwrap_or(ACCENT);
+                                        let w = (width - 5.0) * 0.5;
+                                        let b = Button::new(RichText::new(label).size(12.0))
+                                            .min_size(vec2(w, 28.0))
+                                            .truncate()
+                                            .fill(if active {
+                                                Color32::from_rgb(99, 70, 135)
                                             } else {
-                                                ui.visuals().text_color()
-                                            }))
-                                            .min_size(vec2(110.0, 26.0));
-                                        if active {
-                                            b = b
-                                                .fill(base.unwrap_or(ACCENT))
-                                                .stroke(Stroke::new(2.0, Color32::WHITE));
-                                        } else if let Some(c) = base {
-                                            b = b.stroke(Stroke::new(1.5, c));
-                                        }
-                                        if ui.add(b).clicked() {
+                                                Color32::from_rgb(60, 45, 74)
+                                            })
+                                            .stroke(Stroke::new(
+                                                if active { 1.8 } else { 0.8 },
+                                                if active {
+                                                    Color32::WHITE
+                                                } else {
+                                                    tint.gamma_multiply(0.65)
+                                                },
+                                            ));
+                                        if ui
+                                            .add_sized([w, 28.0], b)
+                                            .on_hover_text(format!(
+                                                "{} · Fade in {:.1}s",
+                                                cue.name, cue.timing.fade_in
+                                            ))
+                                            .clicked()
+                                        {
                                             if active {
                                                 self.send(Command::ReleaseCue { cue: *cid });
                                             } else {
@@ -353,24 +600,30 @@ impl LightDeskApp {
                                         }
                                     }
                                 });
-                            });
                         });
                     });
                 }
                 if !project.cuelists.is_empty() {
                     ui.group(|ui| {
                         ui.vertical(|ui| {
-                            ui.label(RichText::new("Cuelists").strong());
+                            ui.set_width(width);
+                            ui.set_min_height(118.0);
                             for cl in &project.cuelists {
                                 ui.horizontal(|ui| {
-                                    ui.label(&cl.name);
-                                    if ui.button("Back").clicked() {
+                                    ui.strong(&cl.name);
+                                });
+                                ui.horizontal(|ui| {
+                                    if ui
+                                        .add_sized([width * 0.36, 32.0], Button::new("Back"))
+                                        .clicked()
+                                    {
                                         self.send(Command::CuelistBack { cuelist: cl.id });
                                     }
                                     if ui
                                         .add(
                                             Button::new(RichText::new("GO").strong())
-                                                .fill(Color32::from_rgb(40, 140, 60)),
+                                                .min_size(vec2(width * 0.54, 32.0))
+                                                .fill(Color32::from_rgb(37, 123, 109)),
                                         )
                                         .clicked()
                                     {
@@ -385,7 +638,7 @@ impl LightDeskApp {
                                     .and_then(|c| project.cue(*c))
                                     .map(|c| c.name.as_str())
                                     .unwrap_or("-");
-                                ui.label(RichText::new(format!("Current: {cur}")).small().weak());
+                                ui.label(RichText::new(format!("Current: {cur}")).color(MUTED));
                             }
                         });
                     });
@@ -523,6 +776,8 @@ impl LightDeskApp {
                             self.prog.record_name.clear();
                         }
                         if ui.button("Clear").clicked() {
+                            self.color_editors[usize::from(self.state.blind)] = Default::default();
+                            self.motion[usize::from(self.state.blind)] = Default::default();
                             self.send(Command::ClearProgrammer);
                             let keep = (self.prog.record_name.clone(), self.prog.record_frame);
                             self.prog = Default::default();

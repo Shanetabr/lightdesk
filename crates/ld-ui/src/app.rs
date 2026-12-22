@@ -21,6 +21,9 @@ use crate::visualizer::{Quality, Visualizer};
 pub enum Tab {
     Live,
     Program,
+    ColorEffect,
+    Position,
+    Patch,
 }
 
 /// Local mirror of the programmer controls (the engine does not report the
@@ -115,8 +118,13 @@ pub struct LightDeskApp {
     pub selection: Vec<Id>,
     pub drag_start: Option<egui::Pos2>,
     pub tab: Tab,
+    pub color_editors: [crate::color_effect::Editor; 2],
+    pub motion: [crate::position::Editor; 2],
+    pub patch: crate::patch::PatchUi,
+    pub stage_tint: egui::Color32,
     pub prog: ProgrammerUi,
     pub dmx_universe: u16,
+    pub show_dmx: bool,
 
     pub visualizer: Visualizer,
     pub viz_confirm: bool,
@@ -176,8 +184,13 @@ impl LightDeskApp {
             selection: vec![],
             drag_start: None,
             tab: Tab::Live,
+            color_editors: Default::default(),
+            motion: Default::default(),
+            patch: Default::default(),
+            stage_tint: crate::stage::NEUTRAL,
             prog: ProgrammerUi::default(),
             dmx_universe: 0,
+            show_dmx: false,
             visualizer: Visualizer::default(),
             viz_confirm: false,
             viz_quality: Quality::Medium,
@@ -221,6 +234,9 @@ impl LightDeskApp {
         self.path = path;
         self.dirty = false;
         self.selection.clear();
+        self.color_editors = Default::default();
+        self.motion = Default::default();
+        self.patch = Default::default();
         self.prog = ProgrammerUi::default();
         self.page = 0;
         self.autosave = Some(Autosaver::new(
@@ -431,7 +447,7 @@ impl LightDeskApp {
             // Adopt the engine's copy once it holds our show (it may still
             // be publishing the previous one right after LoadProject).
             if ep.name == self.project.name
-                && ep.fixtures.len() == self.project.fixtures.len()
+                && ep.fixtures == self.project.fixtures
                 && *ep != *self.project
             {
                 let structural = ep.cues != self.project.cues || ep.frames != self.project.frames;

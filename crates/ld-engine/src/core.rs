@@ -51,6 +51,84 @@ struct EffectData {
     spread: f32,
     fixtures: Vec<u32>,
     seed: u64,
+    samples: Vec<f32>,
+}
+
+impl EffectData {
+    fn compile(e: &Effect, patch: &Patch) -> Option<Self> {
+        let fixtures: Vec<u32> = e
+            .fixtures
+            .iter()
+            .filter_map(|f| patch.index.get(f).map(|&i| i as u32))
+            .collect();
+        if fixtures.is_empty() {
+            return None;
+        }
+        let a = attr::idx(e.attribute) as u8;
+        let finite = |v: f32, d: f32| if v.is_finite() { v } else { d };
+        Some(Self {
+            samples: e.samples.iter().copied().map(sanitize).collect(),
+            attr: a,
+            waveform: e.waveform,
+            rate: finite(e.rate, 0.0),
+            beat_sync: e.beat_sync,
+            center: finite(e.center, 0.5),
+            amplitude: finite(e.amplitude, 0.0),
+            spread: finite(e.spread, 0.0),
+            fixtures,
+            seed: seed_from_id(e.id),
+        })
+    }
+    fn value(&self, phase: f64, index: usize) -> f32 {
+        let phase = phase + self.spread as f64 * index as f64 / self.fixtures.len() as f64;
+        if self.samples.is_empty() {
+            let seed = self.seed ^ (index as u64).wrapping_mul(0xD6E8_FEB8_6659_FD93);
+            return effects::effect_value(self.waveform, phase, seed, self.center, self.amplitude);
+        }
+        let x = phase.rem_euclid(1.0) * self.samples.len() as f64;
+        let i = x as usize % self.samples.len();
+        let a = self.samples[i];
+        a + (self.samples[(i + 1) % self.samples.len()] - a) * x.fract() as f32
+    }
+}
+
+#[derive(Default)]
+struct ProgrammerEffects {
+    source: Vec<Effect>,
+    compiled: Vec<EffectData>,
+    phase: f64,
+}
+
+impl ProgrammerEffects {
+    fn set(&mut self, effects: Vec<Effect>, patch: &Patch) {
+        self.compiled = effects
+            .iter()
+            .filter_map(|e| EffectData::compile(e, patch))
+            .collect();
+        self.source = effects;
+        if self.source.is_empty() {
+            self.phase = 0.0;
+        }
+    }
+
+    fn apply(&mut self, values: &mut [[f32; NATTR]], dt: f64, bpm: f32) {
+        for effect in &self.compiled {
+            for (i, fx) in effect.fixtures.iter().enumerate() {
+                let channel = &mut values[*fx as usize][effect.attr as usize];
+                let value = effect.value(self.phase, i);
+                *channel = if effect.attr as usize == attr::INTENSITY {
+                    channel.max(value)
+                } else {
+                    value
+                };
+            }
+        }
+        // Each editor's channels share one cycle.
+        if let Some(first) = self.compiled.first() {
+            let speed = if first.beat_sync { bpm / 60.0 } else { 1.0 };
+            self.phase = (self.phase + dt * f64::from(first.rate * speed)).rem_euclid(1.0);
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -182,6 +260,8 @@ pub struct Core {
     active: Vec<ActiveCue>,
     seq: u64,
     cuelists: Vec<CuelistState>,
+    programmer_fx: [ProgrammerEffects; 2],
+    position_fx: [ProgrammerEffects; 2],
     prog_live: Values,
     prog_blind: Values,
     prog_live_flat: Vec<Entry>,
@@ -220,6 +300,8 @@ impl Core {
             active: Vec::with_capacity(64),
             seq: 0,
             cuelists: vec![],
+            programmer_fx: Default::default(),
+            position_fx: Default::default(),
             prog_live: Values::new(),
             prog_blind: Values::new(),
             prog_live_flat: vec![],
@@ -253,10 +335,26 @@ impl Core {
         self.project = project;
         self.project_rev += 1;
         self.active.clear();
+        self.programmer_fx = Default::default();
+        self.position_fx = Default::default();
         self.prog_live.clear();
         self.prog_blind.clear();
         self.taps.clear();
 
+        self.cuelists = self
+            .project
+            .cuelists
+            .iter()
+            .map(|cl| CuelistState {
+                id: cl.id,
+                current: None,
+                follow_at: None,
+            })
+            .collect();
+        self.rebuild_patch();
+    }
+
+    fn rebuild_patch(&mut self) {
         let old_ids = std::mem::take(&mut self.patch.universe_ids);
         let old_out = std::mem::take(&mut self.out);
         self.patch = Patch::build(&self.project, &self.output_universes);
@@ -291,16 +389,13 @@ impl Core {
             })
             .collect();
 
-        self.cuelists = self
-            .project
-            .cuelists
-            .iter()
-            .map(|cl| CuelistState {
-                id: cl.id,
-                current: None,
-                follow_at: None,
-            })
-            .collect();
+        self.rebuild_programmer();
+        // Re-resolve running paths by fixture id if an edited mode changed
+        // which fixtures the patch builder could resolve.
+        for fx in self.programmer_fx.iter_mut().chain(&mut self.position_fx) {
+            let source = std::mem::take(&mut fx.source);
+            fx.set(source, &self.patch);
+        }
         self.rebuild_show();
     }
 
@@ -366,30 +461,12 @@ impl Core {
 
         let mut effects = Vec::with_capacity(effect_src.len());
         for e in effect_src {
-            let fixtures: Vec<u32> = e
-                .fixtures
-                .iter()
-                .filter_map(|f| self.patch.index.get(f).map(|&i| i as u32))
-                .collect();
-            if fixtures.is_empty() {
-                continue;
+            if let Some(effect) = EffectData::compile(e, &self.patch) {
+                for fx in &effect.fixtures {
+                    map.remove(&(*fx, effect.attr));
+                }
+                effects.push(effect);
             }
-            let a = attr::idx(e.attribute) as u8;
-            for fx in &fixtures {
-                map.remove(&(*fx, a));
-            }
-            let finite = |v: f32, d: f32| if v.is_finite() { v } else { d };
-            effects.push(EffectData {
-                attr: a,
-                waveform: e.waveform,
-                rate: finite(e.rate, 0.0),
-                beat_sync: e.beat_sync,
-                center: finite(e.center, 0.5),
-                amplitude: finite(e.amplitude, 0.0),
-                spread: finite(e.spread, 0.0),
-                fixtures,
-                seed: seed_from_id(e.id),
-            });
         }
 
         let entries: Vec<Entry> = map
@@ -427,6 +504,22 @@ impl Core {
     pub fn apply(&mut self, cmd: Command, at: f64) {
         match cmd {
             Command::LoadProject(p) => self.load(*p),
+            Command::PatchFixtures { profiles, fixtures } => {
+                // Programmer paths reference indices. Existing fixtures must stay in order.
+                if fixtures.len() >= self.project.fixtures.len()
+                    && self
+                        .project
+                        .fixtures
+                        .iter()
+                        .zip(&fixtures)
+                        .all(|(a, b)| a.id == b.id)
+                {
+                    self.project.profiles = profiles;
+                    self.project.fixtures = fixtures;
+                    self.project_rev += 1;
+                    self.rebuild_patch();
+                }
+            }
             Command::ActivateCue { cue } => {
                 if let Some(&ci) = self.cue_index.get(&cue) {
                     self.activate(ci, at, None);
@@ -494,7 +587,17 @@ impl Core {
                     self.rebuild_programmer();
                 }
             }
+            Command::SetProgrammerEffects { source, effects } => {
+                self.programmer_fx[usize::from(source == PreviewSource::Blind)]
+                    .set(effects, &self.patch);
+            }
+            Command::SetPositionEffects { source, effects } => {
+                self.position_fx[usize::from(source == PreviewSource::Blind)]
+                    .set(effects, &self.patch);
+            }
             Command::ClearProgrammer => {
+                self.programmer_fx[usize::from(self.blind)] = Default::default();
+                self.position_fx[usize::from(self.blind)] = Default::default();
                 if self.blind {
                     self.prog_blind.clear();
                 } else {
@@ -535,8 +638,16 @@ impl Core {
             &self.prog_live
         };
         let src = src.clone();
+        let index = usize::from(self.blind);
+        let mut effects = self.programmer_fx[index].source.clone();
+        effects.extend_from_slice(&self.position_fx[index].source);
         match self.project.cues.iter_mut().find(|c| c.id == cue_id) {
             Some(c) => {
+                if !effects.is_empty() {
+                    c.effects
+                        .retain(|old| !effects.iter().any(|new| new.id == old.id));
+                    c.effects.extend(effects);
+                }
                 for (fid, attrs) in src {
                     c.values.entry(fid).or_default().extend(attrs);
                 }
@@ -551,7 +662,7 @@ impl Core {
                     number: None,
                     presets: vec![],
                     values: src,
-                    effects: vec![],
+                    effects,
                     timing: Timing::default(),
                     priority: 5,
                     move_while_black: true,
@@ -778,7 +889,7 @@ impl Core {
         self.tick += 1;
         self.process_follows(now);
         self.advance(now, dt);
-        self.merge();
+        self.merge(dt);
         self.output();
     }
 
@@ -837,7 +948,7 @@ impl Core {
         self.active.retain(|ac| !ac.done || ac.flash);
     }
 
-    fn merge(&mut self) {
+    fn merge(&mut self, dt: f64) {
         let Core {
             patch,
             live,
@@ -933,13 +1044,8 @@ impl Core {
                 put(e.fx as usize, e.attr as usize, e.value);
             }
             for (ef, ph) in cd.effects.iter().zip(ac.fx_phase.iter()) {
-                let n = ef.fixtures.len() as f64;
                 for (k, fx) in ef.fixtures.iter().enumerate() {
-                    let phase = ph + ef.spread as f64 * k as f64 / n;
-                    let seed = ef.seed ^ (k as u64).wrapping_mul(0xD6E8_FEB8_6659_FD93);
-                    let v =
-                        effects::effect_value(ef.waveform, phase, seed, ef.center, ef.amplitude);
-                    put(*fx as usize, ef.attr as usize, v);
+                    put(*fx as usize, ef.attr as usize, ef.value(*ph, k));
                 }
             }
         }
@@ -964,6 +1070,8 @@ impl Core {
                 e.value
             };
         }
+        self.programmer_fx[0].apply(&mut self.live, dt, self.bpm);
+        self.position_fx[0].apply(&mut self.live, dt, self.bpm);
         for (li, l) in self.last_intensity.iter_mut().zip(self.live.iter()) {
             *li = l[attr::INTENSITY];
         }
@@ -977,6 +1085,8 @@ impl Core {
                 e.value
             };
         }
+        self.programmer_fx[1].apply(&mut self.blind_vals, dt, self.bpm);
+        self.position_fx[1].apply(&mut self.blind_vals, dt, self.bpm);
     }
 
     /// For each cuelist whose fades have all completed, pre-position dark

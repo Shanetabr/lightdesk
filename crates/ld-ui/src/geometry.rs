@@ -44,7 +44,6 @@ impl PlotTransform {
         )
     }
 
-    #[cfg(test)]
     pub fn to_world(self, p: Pos2) -> (f32, f32) {
         (
             (p.x - self.origin.x) / self.scale + self.world.min.x,
